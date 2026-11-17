@@ -73,6 +73,7 @@
 #include <linux/device/driver.h>
 #include <linux/kthread.h>
 #include <linux/sched.h>
+#include <linux/sched/signal.h>
 #include <linux/sched/debug.h>
 #include <linux/sched/init.h>
 #include <linux/signal.h>
@@ -1734,6 +1735,13 @@ static struct delayed_work vg_bcb_dwork;
 static atomic_t vg_beacon_fired = ATOMIC_INIT(0);
 static struct timer_list vg_beacon_timers[NR_CPUS];
 
+/* dead-man heartbeat (vangogh.hb): see vg_heartbeat_write() /
+ * vg_hb_monitor_fn() further down. */
+static unsigned int vg_hb_timeout;
+static bool vg_hb_boot_seen;
+static unsigned long vg_hb_last_jiffies;
+static struct delayed_work vg_hb_monitor_dwork;
+
 static int __init vg_beacon_setup(char *str)
 {
 	kstrtouint(str, 0, &vg_beacon_base);
@@ -1845,6 +1853,17 @@ static ssize_t vg_beacon_write(struct file *file, const char __user *ubuf,
 	buf[count] = '\0';
 
 	if (buf[0] == '0') {
+		/*
+		 * In dead-man mode the vendor vghb.sh signals "boot completed"
+		 * by writing 0.  Do NOT stop the beacon: the monitor below
+		 * re-arms it as long as userspace stays healthy, so a later
+		 * system_server death still resets the device into recovery.
+		 */
+		if (vg_hb_timeout) {
+			vg_hb_boot_seen = true;
+			pr_info("V73BEACON: boot signal seen; dead-man monitor continues\n");
+			return count;
+		}
 		vg_beacon_disarmed = true;
 		if (vg_beacon_armed) {
 			for_each_online_cpu(cpu)
@@ -1862,19 +1881,17 @@ static const struct proc_ops vg_beacon_ops = {
 };
 
 /*
- * Dead-man heartbeat, compatible with the vendor vghb.sh installed in
- * /vendor/bin: while sys.boot_completed=1 and system_server is alive it
- * writes "1" to /proc/vg_heartbeat every 5 seconds.  Each beat pushes the
- * beacon deadline back to now + vangogh.hb seconds and clears the
- * pre-armed BCB so an intentional reboot does not land in recovery.  If
- * the beats stop (boot stalled, system_server died, whole system wedged
- * hard enough to stop the feeder), the beacon fires again, re-arms the
- * BCB and resets the device into recovery.
+ * Optional explicit heartbeat: any userspace process may write "1" to
+ * /proc/vg_heartbeat every few seconds; each beat records liveness and
+ * pushes the beacon deadline back to now + vangogh.hb seconds and clears
+ * the pre-armed BCB so an intentional reboot does not land in recovery.
+ * The stock vendor vghb.sh does NOT feed this node (it only writes 0 to
+ * /proc/vg_beacon when boot completes), so the dead-man monitor below is
+ * what keeps the runtime watchdog alive in practice.
  *
  * Only active when both vg.beacon and vangogh.hb are on the cmdline;
  * without vangogh.hb the fixed-deadline behaviour is unchanged.
  */
-static unsigned int vg_hb_timeout;
 static bool vg_hb_bcb_cleared;
 
 static void vg_beacon_timer_fn(struct timer_list *t);
@@ -1900,6 +1917,7 @@ static ssize_t vg_heartbeat_write(struct file *file, const char __user *ubuf,
 
 	if (buf[0] == '1' && vg_hb_timeout && vg_beacon_base &&
 	    !vg_beacon_disarmed && !atomic_read(&vg_beacon_fired)) {
+		vg_hb_last_jiffies = jiffies;
 		if (!vg_hb_bcb_cleared) {
 			vg_bcb_clear();
 			vg_hb_bcb_cleared = !vg_bcb_prarmed;
@@ -1927,10 +1945,88 @@ static const struct proc_ops vg_heartbeat_ops = {
 	.proc_write = vg_heartbeat_write,
 };
 
+/*
+ * Dead-man monitor.  The stock vendor vghb.sh only writes 0 to
+ * /proc/vg_beacon once boot is complete and then exits; nothing feeds
+ * /proc/vg_heartbeat.  To keep a real runtime watchdog without touching
+ * vendor, treat that boot signal (or an explicit heartbeat) as liveness of
+ * userspace and keep pushing the per-CPU beacon timers forward while the
+ * system looks healthy: system_server must exist, or a heartbeat must have
+ * been written within the last vangogh.hb seconds.  If neither holds the
+ * timers are left to expire, and the beacon resets the device into
+ * recovery (root adb) like a boot stall would.
+ */
+static bool vg_hb_system_server_alive(void)
+{
+	struct task_struct *p;
+	bool alive = false;
+
+	rcu_read_lock();
+	for_each_process(p) {
+		if (p->flags & PF_EXITING)
+			continue;
+		if (!strcmp(p->comm, "system_server")) {
+			alive = true;
+			break;
+		}
+	}
+	rcu_read_unlock();
+	return alive;
+}
+
+/*
+ * If the vendor build does not ship vghb.sh the boot signal never arrives.
+ * Treat a long-lived system_server as proof that userspace is healthy so
+ * such systems do not reset every beacon deadline.
+ */
+static unsigned long vg_hb_start_jiffies;
+
+static void vg_hb_kick(void)
+{
+	unsigned int cpu;
+
+	for_each_online_cpu(cpu) {
+		if (!vg_beacon_armed)
+			timer_setup(&vg_beacon_timers[cpu], vg_beacon_timer_fn, 0);
+		mod_timer(&vg_beacon_timers[cpu], jiffies + vg_hb_timeout * HZ);
+	}
+	vg_beacon_armed = true;
+}
+
+static void vg_hb_monitor_fn(struct work_struct *work)
+{
+	bool healthy;
+	bool overdue = time_after(jiffies, vg_hb_start_jiffies + 90 * HZ);
+
+	healthy = vg_hb_last_jiffies &&
+		  time_before(jiffies, vg_hb_last_jiffies + vg_hb_timeout * HZ);
+	if (!healthy && (vg_hb_boot_seen || overdue) &&
+	    vg_hb_system_server_alive())
+		healthy = true;
+
+	if (healthy && !vg_beacon_disarmed && !atomic_read(&vg_beacon_fired)) {
+		vg_hb_kick();
+		if (!vg_hb_bcb_cleared) {
+			vg_bcb_clear();
+			vg_hb_bcb_cleared = !vg_bcb_prarmed;
+		}
+	}
+
+	if (!atomic_read(&vg_beacon_fired))
+		schedule_delayed_work(&vg_hb_monitor_dwork, 5 * HZ);
+}
+
 static int __init vg_beacon_proc_init(void)
 {
 	proc_create("vg_beacon", 0222, NULL, &vg_beacon_ops);
 	proc_create("vg_heartbeat", 0222, NULL, &vg_heartbeat_ops);
+	if (vg_hb_timeout && vg_beacon_base) {
+		vg_hb_start_jiffies = jiffies;
+		INIT_DELAYED_WORK(&vg_hb_monitor_dwork, vg_hb_monitor_fn);
+		schedule_delayed_work(&vg_hb_monitor_dwork, 5 * HZ);
+		pr_info("V73BEACON: dead-man monitor started (hb=%us)\n",
+			vg_hb_timeout);
+	}
 	return 0;
 }
 late_initcall(vg_beacon_proc_init);
