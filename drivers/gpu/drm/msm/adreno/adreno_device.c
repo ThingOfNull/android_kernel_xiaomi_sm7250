@@ -120,7 +120,16 @@ struct msm_gpu *adreno_load_gpu(struct drm_device *dev)
 		goto err_put_rpm;
 	}
 
-	pm_runtime_put_autosuspend(&pdev->dev);
+	/*
+	 * Vangogh bring-up hack (2026-11-15): keep the probe-time runtime PM
+	 * reference so the GPU never autosuspends.  On this platform
+	 * a6xx_gmu_stop() already warns (clk_branch_toggle status stuck at
+	 * 'off'), and the first Mesa turnip probe that touches the msm driver
+	 * afterwards wedges a CPU with IRQs off.  Staying runtime-active avoids
+	 * both the broken suspend and the resume-from-it path.  TODO(TD): fix
+	 * gpucc/GMU power collapse and restore autosuspend.
+	 */
+	/* pm_runtime_put_autosuspend(&pdev->dev); */
 
 #ifdef CONFIG_DEBUG_FS
 	if (gpu->funcs->debugfs_init) {

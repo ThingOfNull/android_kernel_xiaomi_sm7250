@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: BSD-3-Clause
+#include "sm7250-xiaomi-vangogh.dts"
+
+&{/chosen} {
+	bootargs = "earlycon=qcom_geni,0x888000 console=ttyMSM0,115200n8 panic=10 oops=panic androidboot.hardware=qcom androidboot.fstab_suffix=qcom androidboot.usbcontroller=a600000.dwc3 androidboot.verifiedbootstate=orange androidboot.vbmeta.device_state=unlocked androidboot.init_fatal_reboot_target=bootloader";
+};
+
+/* Only the three USB2 PHY supplies, with the Vangogh 4.19 ranges. */
+&apps_rsc {
+	regulators-0 {
+		compatible = "qcom,pm8150-rpmh-regulators";
+		qcom,pmic-id = "a";
+
+		usb_vdda33: ldo2 {
+			regulator-name = "pm8150_l2";
+			regulator-min-microvolt = <2700000>;
+			regulator-max-microvolt = <3300000>;
+		};
+
+		usb_vdda_pll: ldo5 {
+			regulator-name = "pm8150_l5";
+			regulator-min-microvolt = <720000>;
+			regulator-max-microvolt = <1056000>;
+		};
+
+		usb_vdda18: ldo12 {
+			regulator-name = "pm8150_l12";
+			regulator-min-microvolt = <1710000>;
+			regulator-max-microvolt = <1890000>;
+		};
+	};
+};
+
+&qusb_1_phy {
+	vdda-pll-supply = <&usb_vdda_pll>;
+	vdda18-supply = <&usb_vdda18>;
+	vdda33-supply = <&usb_vdda33>;
+	status = "okay";
+};
+
+&usb_1 {
+	status = "okay";
+};
+
+&usb_1_dwc3 {
+	/delete-property/ dr-mode;
+	dr_mode = "peripheral";
+};

@@ -20,6 +20,7 @@
 #include <linux/soc/qcom/ubwc.h>
 
 #include "msm_drv.h"
+#include "msm_gem.h"
 #include "dpu_kms.h"
 #include "dpu_hw_sspp.h"
 #include "dpu_hw_util.h"
@@ -1616,6 +1617,45 @@ static void _dpu_plane_atomic_disable(struct drm_plane *plane)
 	pstate->pending = true;
 }
 
+/*
+ * VGFB debug: one-shot dump of the primary plane framebuffer, to determine
+ * whether the UBWC-compressed scanout buffer is laid out where the DPU
+ * expects it (meta first, pixels after the meta plane).  Temporary bring-up
+ * aid for vangogh; remove once the display pipeline is verified.
+ */
+static struct drm_framebuffer *vgfb_fb;
+static bool vgfb_dumped;
+static void vgfb_dump_work(struct work_struct *work);
+static DECLARE_WORK(vgfb_work, vgfb_dump_work);
+
+static void vgfb_dump_work(struct work_struct *work)
+{
+	struct drm_framebuffer *fb = vgfb_fb;
+	void *va;
+
+	va = msm_gem_get_vaddr(fb->obj[0]);
+	if (IS_ERR(va)) {
+		pr_err("VGFB: vaddr failed: %ld\n", PTR_ERR(va));
+		goto out;
+	}
+
+	pr_err("VGFB: %ux%u pitch0=%u modifier=%#llx size=%zu\n",
+	       fb->width, fb->height, fb->pitches[0], fb->modifier,
+	       fb->obj[0]->size);
+	print_hex_dump(KERN_ERR, "VGFB+0:", DUMP_PREFIX_OFFSET, 16, 1,
+		       va, 128, false);
+	if (fb->obj[0]->size > 77824 + 128)
+		print_hex_dump(KERN_ERR, "VGFB+77824:", DUMP_PREFIX_OFFSET,
+			       16, 1, va + 77824, 128, false);
+	if (fb->obj[0]->size > 10584064 + 128)
+		print_hex_dump(KERN_ERR, "VGFB+10584064:", DUMP_PREFIX_OFFSET,
+			       16, 1, va + 10584064, 128, false);
+
+	msm_gem_put_vaddr(fb->obj[0]);
+out:
+	drm_framebuffer_put(fb);
+}
+
 static void dpu_plane_atomic_update(struct drm_plane *plane,
 				struct drm_atomic_commit *state)
 {
@@ -1626,6 +1666,15 @@ static void dpu_plane_atomic_update(struct drm_plane *plane,
 	pdpu->is_error = false;
 
 	DPU_DEBUG_PLANE(pdpu, "\n");
+
+	if (!vgfb_dumped && new_state->visible && new_state->fb &&
+	    plane->type == DRM_PLANE_TYPE_PRIMARY &&
+	    new_state->fb->modifier == DRM_FORMAT_MOD_QCOM_COMPRESSED) {
+		vgfb_dumped = true;
+		vgfb_fb = new_state->fb;
+		drm_framebuffer_get(vgfb_fb);
+		schedule_work(&vgfb_work);
+	}
 
 	if (!new_state->visible) {
 		_dpu_plane_atomic_disable(plane);

@@ -1333,7 +1333,39 @@ struct drm_gem_object *msm_gem_import(struct drm_device *dev,
 		goto fail;
 	}
 
-	ret = drm_prime_sg_to_page_array(sgt, msm_obj->pages, npages);
+	/*
+	 * With CONFIG_DMABUF_DEBUG, dma_buf_map_attachment() hands importers
+	 * a copy of the sg_table whose CPU view (page_link/length) is
+	 * deliberately blanked; only sg_dma_address()/sg_dma_len() are valid
+	 * (see dma_buf_wrap_sg_table()).  msm needs struct page for vmap,
+	 * export and page eviction, so in that case rebuild the page array
+	 * from the DMA view.  This assumes the exporter's DMA addresses are
+	 * physical, which holds for the heaps msm can import from.
+	 */
+	if (sgt->sgl && !sgt->sgl->length && sg_dma_len(sgt->sgl)) {
+		struct scatterlist *sg;
+		unsigned long p = 0;
+		int i;
+
+		ret = 0;
+		for_each_sgtable_dma_sg(sgt, sg, i) {
+			phys_addr_t addr = sg_dma_address(sg);
+			size_t len = sg_dma_len(sg);
+
+			if (!len || !PAGE_ALIGNED(addr)) {
+				ret = -EINVAL;
+				break;
+			}
+			for (; len && p < npages;
+			     len -= PAGE_SIZE, addr += PAGE_SIZE)
+				msm_obj->pages[p++] =
+					pfn_to_page(PHYS_PFN(addr));
+		}
+		if (p != npages)
+			ret = -EINVAL;
+	} else {
+		ret = drm_prime_sg_to_page_array(sgt, msm_obj->pages, npages);
+	}
 	if (ret) {
 		goto fail;
 	}

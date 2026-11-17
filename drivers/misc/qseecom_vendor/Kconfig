@@ -1,0 +1,15 @@
+# SPDX-License-Identifier: GPL-2.0-only
+
+config QSEECOM_VENDOR
+	bool "Qualcomm QSEECOM TEE interface (downstream ABI)"
+	depends on ARCH_QCOM
+	select QCOM_SCM
+	select QCOM_TZMEM
+	help
+	  Port of the downstream Qualcomm QSEECOM driver, providing the
+	  /dev/qseecom character device ABI used by the vendor qseecomd and
+	  keymaster userspace. Provides a legacy /dev/ion shim backed by
+	  qcom_tzmem so vendor libion clients keep working.
+
+	  Say Y here to enable TrustZone application support on mainline
+	  Qualcomm platforms that still ship the vendor userspace stack.

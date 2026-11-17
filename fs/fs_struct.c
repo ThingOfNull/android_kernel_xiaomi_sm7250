@@ -192,6 +192,30 @@ static inline void validate_fs_switch(struct fs_struct *old_fs)
 	/* @old_fs may be dangling but for comparison it's fine */
 	if (old_fs != userspace_init_fs)
 		return;
+	/*
+	 * vangogh bring-up (Android userspace): PID 1 is multithreaded and
+	 * its other threads (e.g. init's property-service thread) keep using
+	 * @old_fs after the thread-group leader unshares.  Resetting the
+	 * shared fs_struct to nullfs makes every absolute path lookup from
+	 * those threads fail: init can no longer open
+	 * /sys/fs/selinux/access, SELinux property checks are denied and
+	 * ro.cold_boot_done is never set (boot hangs in
+	 * wait_for_coldboot_done).  Only drop to nullfs when no other task
+	 * still relies on the old filesystem state.  Remaining users include
+	 * the reference held by userspace_init_fs itself.
+	 */
+	{
+		int users;
+
+		read_seqlock_excl(&old_fs->seq);
+		users = old_fs->users;
+		read_sequnlock_excl(&old_fs->seq);
+		if (users > 1) {
+			pr_info("VFS: Pid 1 unshared fs with %d other users; keeping old fs state\n",
+				users - 1);
+			return;
+		}
+	}
 	pr_warn("VFS: Pid 1 stopped sharing filesystem state\n");
 	set_fs_root(userspace_init_fs, &init_fs.root);
 	set_fs_pwd(userspace_init_fs, &init_fs.root);

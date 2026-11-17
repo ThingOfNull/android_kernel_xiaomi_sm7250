@@ -73,6 +73,7 @@
 #include <linux/device/driver.h>
 #include <linux/kthread.h>
 #include <linux/sched.h>
+#include <linux/sched/debug.h>
 #include <linux/sched/init.h>
 #include <linux/signal.h>
 #include <linux/idr.h>
@@ -165,6 +166,8 @@ static size_t initargs_offs;
 #endif
 
 static char *execute_command;
+void vg_stage_beacon(unsigned int off);
+
 static char *ramdisk_execute_command = "/init";
 static bool __initdata ramdisk_execute_command_set;
 
@@ -1587,6 +1590,7 @@ static int __ref kernel_init(void *unused)
 
 	do_sysctl_args();
 
+	vg_stage_beacon(100);
 	if (ramdisk_execute_command) {
 		ret = run_init_process(ramdisk_execute_command);
 		if (!ret)
@@ -1704,3 +1708,457 @@ static noinline void __init kernel_init_freeable(void)
 
 	integrity_load_keys();
 }
+
+/*
+ * Vangogh 7.3 bring-up beacon: a cmdline-controlled delayed machine restart
+ * that proves how far the kernel got when no serial or USB channel exists.
+ * vg.beacon=<base_s> arms a beacon at every initcall level, re-armed one
+ * level further each time; the observed reset time therefore identifies the
+ * last initcall level reached (reset at base+2*level seconds).
+ */
+#include <linux/workqueue.h>
+#include <linux/timer.h>
+#include <linux/reboot.h>
+#include <linux/fs.h>
+#include <linux/blkdev.h>
+#include <linux/device.h>
+#include <linux/blk_types.h>
+
+static unsigned int vg_beacon_base;
+static bool vg_beacon_armed;
+static bool vg_beacon_disarmed;
+static bool vg_bcb_prarmed;
+static bool vg_bcb_retry_armed;
+static struct work_struct vg_beacon_work;
+static struct delayed_work vg_bcb_dwork;
+static atomic_t vg_beacon_fired = ATOMIC_INIT(0);
+static struct timer_list vg_beacon_timers[NR_CPUS];
+
+static int __init vg_beacon_setup(char *str)
+{
+	kstrtouint(str, 0, &vg_beacon_base);
+	return 0;
+}
+early_param("vg.beacon", vg_beacon_setup);
+
+/*
+ * Arm the BCB so the next reset lands in recovery (the installed Lineage
+ * recovery has root adb).  Verified on device: the command field is at
+ * offset 0 of misc -- "boot-recovery" there boots recovery, and recovery
+ * clears the command again on entry, so it is effectively one-shot.
+ * ("bootonce-bootloader", which `adb reboot bootloader` leaves behind, is
+ * NOT cleared by this ABL and then sends every reset to fastboot.)
+ * The partition is located through the block class (GPT name), not through
+ * /dev, because kworkers do not see the pivoted root.
+ */
+static int vg_match_part_label(struct device *dev, const void *data)
+{
+	struct block_device *bdev = dev_to_bdev(dev);
+
+	return bdev->bd_meta_info && !strcmp(bdev->bd_meta_info->volname, data);
+}
+
+static bool vg_bcb_recovery(void)
+{
+	loff_t pos = 0;
+	char cmd[32] = "boot-recovery";
+	char zero[832];
+	struct block_device *bdev;
+	struct device *dev;
+	struct file *f;
+
+	dev = class_find_device(&block_class, NULL, "misc", vg_match_part_label);
+	if (!dev) {
+		pr_emerg("V73BCB: misc partition not found, plain restart\n");
+		return false;
+	}
+	bdev = dev_to_bdev(dev);
+	f = bdev_file_open_by_dev(bdev->bd_dev, BLK_OPEN_READ | BLK_OPEN_WRITE,
+				  NULL, NULL);
+	put_device(dev);
+	if (IS_ERR(f)) {
+		pr_emerg("V73BCB: open misc failed %ld\n", PTR_ERR(f));
+		return false;
+	}
+	/* command + status + recovery args: drop any stale OTA command */
+	memset(zero, 0, sizeof(zero));
+	if (kernel_write(f, zero, sizeof(zero), &pos) != sizeof(zero)) {
+		pr_emerg("V73BCB: clear failed\n");
+		goto out;
+	}
+	pos = 0;
+	if (kernel_write(f, cmd, sizeof(cmd), &pos) != sizeof(cmd)) {
+		pr_emerg("V73BCB: write failed\n");
+		goto out;
+	}
+	pr_emerg("V73BCB: armed boot-recovery\n");
+	vg_bcb_prarmed = true;
+out:
+	vfs_fsync(f, 0);
+	filp_close(f, NULL);
+	return vg_bcb_prarmed;
+}
+
+/*
+ * Userspace disarm (boot reached sys.boot_completed): stop the beacon and
+ * clear the BCB so a later intentional reboot does not land in recovery.
+ */
+static bool vg_bcb_clear(void)
+{
+	loff_t pos = 0;
+	char zero[832];
+	struct block_device *bdev;
+	struct device *dev;
+	struct file *f;
+
+	dev = class_find_device(&block_class, NULL, "misc", vg_match_part_label);
+	if (!dev)
+		return false;
+	bdev = dev_to_bdev(dev);
+	f = bdev_file_open_by_dev(bdev->bd_dev, BLK_OPEN_READ | BLK_OPEN_WRITE,
+				  NULL, NULL);
+	put_device(dev);
+	if (IS_ERR(f))
+		return false;
+	memset(zero, 0, sizeof(zero));
+	if (kernel_write(f, zero, sizeof(zero), &pos) != sizeof(zero)) {
+		filp_close(f, NULL);
+		return false;
+	}
+	vfs_fsync(f, 0);
+	filp_close(f, NULL);
+	vg_bcb_prarmed = false;
+	pr_info("V73BCB: cleared by disarm\n");
+	return true;
+}
+
+static ssize_t vg_beacon_write(struct file *file, const char __user *ubuf,
+			       size_t count, loff_t *ppos)
+{
+	char buf[16];
+	unsigned int cpu;
+
+	if (!count || count >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+
+	if (buf[0] == '0') {
+		vg_beacon_disarmed = true;
+		if (vg_beacon_armed) {
+			for_each_online_cpu(cpu)
+				timer_delete_sync(&vg_beacon_timers[cpu]);
+			vg_beacon_armed = false;
+		}
+		vg_bcb_clear();
+		pr_info("V73BEACON: disarmed by userspace\n");
+	}
+	return count;
+}
+
+static const struct proc_ops vg_beacon_ops = {
+	.proc_write = vg_beacon_write,
+};
+
+/*
+ * Dead-man heartbeat, compatible with the vendor vghb.sh installed in
+ * /vendor/bin: while sys.boot_completed=1 and system_server is alive it
+ * writes "1" to /proc/vg_heartbeat every 5 seconds.  Each beat pushes the
+ * beacon deadline back to now + vangogh.hb seconds and clears the
+ * pre-armed BCB so an intentional reboot does not land in recovery.  If
+ * the beats stop (boot stalled, system_server died, whole system wedged
+ * hard enough to stop the feeder), the beacon fires again, re-arms the
+ * BCB and resets the device into recovery.
+ *
+ * Only active when both vg.beacon and vangogh.hb are on the cmdline;
+ * without vangogh.hb the fixed-deadline behaviour is unchanged.
+ */
+static unsigned int vg_hb_timeout;
+static bool vg_hb_bcb_cleared;
+
+static void vg_beacon_timer_fn(struct timer_list *t);
+
+static int __init vg_hb_setup(char *str)
+{
+	kstrtouint(str, 0, &vg_hb_timeout);
+	return 0;
+}
+early_param("vangogh.hb", vg_hb_setup);
+
+static ssize_t vg_heartbeat_write(struct file *file, const char __user *ubuf,
+				  size_t count, loff_t *ppos)
+{
+	char buf[16];
+	unsigned int cpu;
+
+	if (!count || count >= sizeof(buf))
+		return -EINVAL;
+	if (copy_from_user(buf, ubuf, count))
+		return -EFAULT;
+	buf[count] = '\0';
+
+	if (buf[0] == '1' && vg_hb_timeout && vg_beacon_base &&
+	    !vg_beacon_disarmed && !atomic_read(&vg_beacon_fired)) {
+		if (!vg_hb_bcb_cleared) {
+			vg_bcb_clear();
+			vg_hb_bcb_cleared = !vg_bcb_prarmed;
+		}
+		if (vg_beacon_armed) {
+			/* timers are already installed by vg_beacon_arm_at */
+			for_each_online_cpu(cpu)
+				mod_timer(&vg_beacon_timers[cpu],
+					  jiffies + vg_hb_timeout * HZ);
+		} else {
+			for_each_online_cpu(cpu) {
+				timer_setup(&vg_beacon_timers[cpu],
+					    vg_beacon_timer_fn, 0);
+				vg_beacon_timers[cpu].expires =
+					jiffies + vg_hb_timeout * HZ;
+				add_timer_on(&vg_beacon_timers[cpu], cpu);
+			}
+			vg_beacon_armed = true;
+		}
+	}
+	return count;
+}
+
+static const struct proc_ops vg_heartbeat_ops = {
+	.proc_write = vg_heartbeat_write,
+};
+
+static int __init vg_beacon_proc_init(void)
+{
+	proc_create("vg_beacon", 0222, NULL, &vg_beacon_ops);
+	proc_create("vg_heartbeat", 0222, NULL, &vg_heartbeat_ops);
+	return 0;
+}
+late_initcall(vg_beacon_proc_init);
+
+/*
+ * The early beacon arms happen before UFS has probed, so the misc partition
+ * does not exist yet.  Keep retrying in a workqueue until it does, otherwise
+ * a crash before the beacon deadline would not be redirected to recovery.
+ */
+static int vg_bcb_retries;
+
+static void vg_bcb_retry_fn(struct work_struct *work)
+{
+	if (vg_bcb_prarmed || atomic_read(&vg_beacon_fired))
+		return;
+	vg_bcb_recovery();
+	if (!vg_bcb_prarmed && ++vg_bcb_retries < 15)
+		schedule_delayed_work(&vg_bcb_dwork, 2 * HZ);
+}
+
+/*
+ * The beacon used to be a single delayed_work queued on the boot CPU.  A
+ * turnip/msm ioctl can wedge one CPU with interrupts disabled; a timer armed
+ * on that CPU then never fires and the safety net is gone (v54 sat wedged
+ * for 20+ minutes).  Arm one timer per online CPU so any surviving CPU can
+ * raise the beacon, and run the payload on an unbound workqueue.  The reboot
+ * must not call smp_send_stop() (it waits forever for the wedged CPU): call
+ * the sys_off restart handlers directly -- they are hardware resets
+ * (PS_HOLD / QCOM WDT) that need no other CPU.  The BCB is armed at boot time
+ * so any reset during the window lands in recovery even if this work never
+ * runs.
+ */
+static void vg_beacon_work_fn(struct work_struct *work)
+{
+	if (atomic_xchg(&vg_beacon_fired, 1))
+		return;
+	pr_emerg("V73BEACON: fired on cpu %d\n", raw_smp_processor_id());
+	if (!vg_bcb_prarmed)
+		vg_bcb_recovery();
+	pr_emerg("V73BEACON: hardware restart\n");
+	do_kernel_restart(NULL);
+	pr_emerg("V73BEACON: no restart handler, emergency restart\n");
+	mdelay(1000);
+	emergency_restart();
+}
+
+static void vg_beacon_timer_fn(struct timer_list *t)
+{
+	queue_work(system_unbound_wq, &vg_beacon_work);
+}
+
+static void vg_beacon_arm_at(unsigned int secs)
+{
+	unsigned int cpu;
+
+	if (!secs || vg_beacon_disarmed || atomic_read(&vg_beacon_fired))
+		return;
+
+	/*
+	 * Pre-arm the BCB: any reset in this window (including a hardware
+	 * watchdog bite) must come back to recovery, not the installed system.
+	 */
+	if (!vg_bcb_prarmed) {
+		vg_bcb_recovery();
+		if (!vg_bcb_prarmed && !vg_bcb_retry_armed) {
+			vg_bcb_retry_armed = true;
+			INIT_DELAYED_WORK(&vg_bcb_dwork, vg_bcb_retry_fn);
+			schedule_delayed_work(&vg_bcb_dwork, 2 * HZ);
+		}
+	}
+
+	if (vg_beacon_armed) {
+		for_each_online_cpu(cpu)
+			timer_delete_sync(&vg_beacon_timers[cpu]);
+	} else {
+		INIT_WORK(&vg_beacon_work, vg_beacon_work_fn);
+		vg_beacon_armed = true;
+	}
+	for_each_online_cpu(cpu) {
+		timer_setup(&vg_beacon_timers[cpu], vg_beacon_timer_fn, 0);
+		vg_beacon_timers[cpu].expires = jiffies + secs * HZ;
+		add_timer_on(&vg_beacon_timers[cpu], cpu);
+	}
+	pr_emerg("V73STAGE: armed at %us on %u cpus\n", secs,
+		 num_online_cpus());
+}
+
+/*
+ * Userspace-triggered task dump. The beacon dump only fires right before a
+ * forced reset (too late to read dmesg), and /proc/<pid>/stack needs
+ * CAP_SYS_ADMIN. This proc node is world-writable so an unprivileged adb
+ * shell can dump all task stacks while the system is still alive; the output
+ * lands in the kernel log (dmesg), which shell can read.
+ */
+static ssize_t vg_dump_write(struct file *file, const char __user *ubuf,
+			     size_t count, loff_t *ppos)
+{
+	unsigned long pid = 0;
+	char buf[32];
+
+	if (count && count < sizeof(buf)) {
+		if (copy_from_user(buf, ubuf, count))
+			return -EFAULT;
+		buf[count] = '\0';
+		kstrtoul(buf, 0, &pid);
+	}
+
+	pr_emerg("V73DUMP: userspace task dump begin (pid=%lu)\n", pid);
+	/* KASLR slide reference: host subtracts the System.map address of
+	 * vg_dump_write from this runtime address. */
+	pr_emerg("V73STK: ref=%px\n", (void *)vg_dump_write);
+	if (pid) {
+		struct task_struct *g, *p;
+
+		/* Dump only the requested task: a full dump can overflow the
+		 * log ring before userspace gets to read it. */
+		rcu_read_lock();
+		for_each_process_thread(g, p) {
+			if (task_pid_nr(p) == pid) {
+				sched_show_task(p);
+				/*
+				 * A task wedged on another CPU with IRQs off
+				 * cannot be unwound (saved SP is stale, NMI is
+				 * not answered). Its kernel stack still holds
+				 * the return addresses of the live call chain,
+				 * so dump the top words raw; the host resolves
+				 * them against System.map.
+				 */
+				if (p->stack) {
+					unsigned long *base, *top, *w;
+
+					base = (unsigned long *)p->stack;
+					top = (unsigned long *)((unsigned long)p->stack + THREAD_SIZE);
+					pr_emerg("V73STK: pid=%lu base=%px end=%px\n",
+						 pid, base, top);
+					/* Whole stack, 8 words per line: the live
+					 * call chain sits at the current SP, whose
+					 * position inside the stack is unknown. */
+					for (w = base; w < top; w += 8) {
+						pr_emerg("V73STK: %04lx: %016lx %016lx %016lx %016lx %016lx %016lx %016lx %016lx\n",
+							 (unsigned long)(w - base) * 8,
+							 READ_ONCE(w[0]), READ_ONCE(w[1]),
+							 READ_ONCE(w[2]), READ_ONCE(w[3]),
+							 READ_ONCE(w[4]), READ_ONCE(w[5]),
+							 READ_ONCE(w[6]), READ_ONCE(w[7]));
+					}
+				}
+				break;
+			}
+		}
+		rcu_read_unlock();
+	} else {
+		show_state_filter(0);
+	}
+	pr_emerg("V73DUMP: userspace task dump end\n");
+	return count;
+}
+
+static const struct proc_ops vg_dump_ops = {
+	.proc_write = vg_dump_write,
+};
+
+static int __init vg_dump_init(void)
+{
+	proc_create("vgdump", 0222, NULL, &vg_dump_ops);
+	return 0;
+}
+late_initcall(vg_dump_init);
+
+static unsigned int vg_stage_base;
+static int __init vg_stage_setup(char *str)
+{
+	kstrtouint(str, 0, &vg_stage_base);
+	return 0;
+}
+early_param("vg.stage", vg_stage_setup);
+
+/* vangogh SELinux diagnostic: log the parsed enforcing= boot state and the
+ * live kernel enforcing flag a couple of seconds into userspace. */
+static bool vg_seldbg;
+static struct delayed_work vg_seldbg_dwork;
+extern int vangogh_selinux_boot_param;
+extern int vangogh_selinux_enforcing_now(void);
+
+static int __init vg_seldbg_setup(char *str)
+{
+	vg_seldbg = true;
+	return 0;
+}
+early_param("vg.seldbg", vg_seldbg_setup);
+
+static void vg_seldbg_fn(struct work_struct *work)
+{
+	pr_info("V73SELDBG: boot_param=%d now=%d cmdline_has_enforcing=%d\n",
+		vangogh_selinux_boot_param, vangogh_selinux_enforcing_now(),
+		strstr(saved_command_line, "enforcing=") != NULL);
+}
+
+void vg_stage_beacon(unsigned int off);
+void vg_stage_beacon(unsigned int off)
+{
+	if (vg_seldbg) {
+		INIT_DELAYED_WORK(&vg_seldbg_dwork, vg_seldbg_fn);
+		schedule_delayed_work(&vg_seldbg_dwork, 2 * HZ);
+	}
+	if (!vg_stage_base)
+		return;
+	vg_beacon_arm_at(vg_stage_base + off);
+}
+
+static void vg_beacon_arm(int lvl)
+{
+	if (vg_stage_base || !vg_beacon_base)
+		return;
+	vg_beacon_arm_at(vg_beacon_base + lvl * 2);
+}
+
+static int __init vg_beacon_core(void) { vg_beacon_arm(0); return 0; }
+static int __init vg_beacon_postcore(void) { vg_beacon_arm(1); return 0; }
+static int __init vg_beacon_arch(void) { vg_beacon_arm(2); return 0; }
+static int __init vg_beacon_subsys(void) { vg_beacon_arm(3); return 0; }
+static int __init vg_beacon_fs(void) { vg_beacon_arm(4); return 0; }
+static int __init vg_beacon_device(void) { vg_beacon_arm(5); return 0; }
+static int __init vg_beacon_late(void) { vg_beacon_arm(6); return 0; }
+core_initcall(vg_beacon_core);
+postcore_initcall(vg_beacon_postcore);
+arch_initcall(vg_beacon_arch);
+subsys_initcall(vg_beacon_subsys);
+fs_initcall(vg_beacon_fs);
+device_initcall(vg_beacon_device);
+late_initcall(vg_beacon_late);

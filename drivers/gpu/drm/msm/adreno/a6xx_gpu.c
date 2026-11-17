@@ -17,6 +17,15 @@
 #define GPU_PAS_ID 13
 #define A620_GMU_CX_GMU_WFI_CONFIG	0x1f802
 
+/*
+ * Bring-up diagnostic only: msm.a620_ifpc=0 forces IFPC off on A620 so a
+ * first-submit hang can be attributed to the IFPC wake path.  -1 (default)
+ * keeps the normal "enable when the native GMU clock start worked" rule.
+ * Remove after the A620 IFPC path is verified.
+ */
+static int a620_ifpc = -1;
+module_param(a620_ifpc, int, 0600);
+
 static u64 a6xx_gmu_get_timestamp(struct msm_gpu *gpu)
 {
 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
@@ -853,6 +862,9 @@ static void a6xx_patch_pwrup_reglist(struct msm_gpu *gpu)
 		lock->list_offset = ifpc_list_len * 2;
 		lock->list_length = (ifpc_list_len + reglist->count) * 2;
 		a6xx_gpu->dynamic_sel_reglist_offset = lock->list_length;
+		pr_info("VGREG: a620 ifpc=%u pwrup=%u list_offset=%u list_length=%u\n",
+			ifpc_list_len, reglist->count, lock->list_offset,
+			lock->list_length);
 		return;
 	}
 
@@ -1106,6 +1118,9 @@ static int a6xx_ucode_load(struct msm_gpu *gpu)
 		}
 
 		msm_gem_object_set_name(a6xx_gpu->sqe_bo, "sqefw");
+		pr_info("VGPHYS: sqe phys=0x%llx iova=0x%llx\n",
+			(unsigned long long)sg_phys(to_msm_bo(a6xx_gpu->sqe_bo)->sgt->sgl),
+			(unsigned long long)a6xx_gpu->sqe_iova);
 		if (!a6xx_ucode_check_version(a6xx_gpu, a6xx_gpu->sqe_bo)) {
 			msm_gem_unpin_iova(a6xx_gpu->sqe_bo, gpu->vm);
 			drm_gem_object_put(a6xx_gpu->sqe_bo);
@@ -1157,6 +1172,10 @@ static int a6xx_ucode_load(struct msm_gpu *gpu)
 
 	if (IS_ERR(a6xx_gpu->pwrup_reglist_ptr))
 		return PTR_ERR(a6xx_gpu->pwrup_reglist_ptr);
+
+	pr_info("VGREG: pwrup iova=%llx size=%x phys=0x%llx\n",
+		a6xx_gpu->pwrup_reglist_iova, PWRUP_REGLIST_SIZE,
+		(unsigned long long)sg_phys(to_msm_bo(a6xx_gpu->pwrup_reglist_bo)->sgt->sgl));
 
 	msm_gem_object_set_name(a6xx_gpu->pwrup_reglist_bo, "pwrup_reglist");
 
@@ -1615,6 +1634,14 @@ static int hw_init(struct msm_gpu *gpu)
 	/* Set the ringbuffer address */
 	gpu_write64(gpu, REG_A6XX_CP_RB_BASE, gpu->rb[0]->iova);
 
+	/* Vangogh bring-up: verify the 64-bit ring/SQE bases stick (temporary) */
+	pr_info("VGRB: sqe_iova=%llx rb_iova=%llx sqe_lo=%x sqe_hi=%x rb_lo=%x rb_hi=%x\n",
+		a6xx_gpu->sqe_iova, gpu->rb[0]->iova,
+		gpu_read(gpu, REG_A6XX_CP_SQE_INSTR_BASE),
+		gpu_read(gpu, REG_A6XX_CP_SQE_INSTR_BASE + 1),
+		gpu_read(gpu, REG_A6XX_CP_RB_BASE),
+		gpu_read(gpu, REG_A6XX_CP_RB_BASE + 1));
+
 	/* Targets that support extended APRIV can use the RPTR shadow from
 	 * hardware but all the other ones need to disable the feature. Targets
 	 * that support the WHERE_AM_I opcode can use that instead
@@ -1698,15 +1725,18 @@ out:
 	a7xx_preempt_start(gpu);
 
 	if (!ret && adreno_is_a620(adreno_gpu)) {
-		ret = a6xx_gmu_set_ifpc(gmu, a620_native_clock);
+		bool ifpc_enable = a620_native_clock && (a620_ifpc != 0);
+
+		ret = a6xx_gmu_set_ifpc(gmu, ifpc_enable);
 		if (ret)
 			DRM_DEV_ERROR(gmu->dev, "Unable to update A620 IFPC (%d)\n", ret);
-		else if (a620_native_clock)
+		else if (ifpc_enable)
 			dev_info_once(gmu->dev,
 				      "A620 IFPC enabled after native GMU clock start\n");
 		else
 			dev_warn_once(gmu->dev,
-				      "A620 IFPC disabled because gfx3d needed host relatch/fallback\n");
+				      "A620 IFPC disabled (native_clock=%d, force_off=%d)\n",
+				      a620_native_clock, a620_ifpc == 0);
 	}
 
 	/*
@@ -2024,6 +2054,35 @@ static void a6xx_fault_detect_irq(struct msm_gpu *gpu)
 		gpu_read(gpu, REG_A6XX_CP_IB1_REM_SIZE),
 		gpu_read64(gpu, REG_A6XX_CP_IB2_BASE),
 		gpu_read(gpu, REG_A6XX_CP_IB2_REM_SIZE));
+
+	/* VGDBG: temporary hang diagnostics, remove before final */
+	{
+		struct msm_ringbuffer *r = gpu->funcs->active_ring(gpu);
+		u32 rptr = gpu_read(gpu, REG_A6XX_CP_RB_RPTR);
+		int i;
+
+		DRM_DEV_ERROR(&gpu->pdev->dev,
+			"VGREG: rbbm3=%08x cpint=%08x hwfault=%08x cpstat1=%08x sqecntl=%08x\n",
+			gpu_read(gpu, REG_A6XX_RBBM_STATUS3),
+			gpu_read(gpu, REG_A6XX_CP_INTERRUPT_STATUS),
+			gpu_read(gpu, REG_A6XX_CP_HW_FAULT),
+			gpu_read(gpu, REG_A6XX_CP_STATUS_1),
+			gpu_read(gpu, REG_A6XX_CP_SQE_CNTL));
+		for (i = 0; i < 8; i++)
+			DRM_DEV_ERROR(&gpu->pdev->dev, "VGS: scratch%d=%08x\n",
+				i, gpu_read(gpu, REG_A6XX_CP_SCRATCH(i)));
+		if (r && r->start) {
+			u32 mask = (MSM_GPU_RINGBUFFER_SZ >> 2) - 1;
+
+			for (i = 0; i < 64; i++) {
+				u32 idx = (rptr + i) & mask;
+
+				DRM_DEV_ERROR(&gpu->pdev->dev,
+					"VGRING %u %04x %08x\n", r->id, idx,
+					READ_ONCE(r->start[idx]));
+			}
+		}
+	}
 
 	/* Turn off the hangcheck timer to keep it from bothering us */
 	timer_delete(&gpu->hangcheck_timer);

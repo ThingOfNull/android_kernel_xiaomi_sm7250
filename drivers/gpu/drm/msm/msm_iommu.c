@@ -51,6 +51,29 @@ static struct msm_iommu_pagetable *to_pagetable(struct msm_mmu *mmu)
 	return container_of(mmu, struct msm_iommu_pagetable, base);
 }
 
+/*
+ * Bring-up diagnostic: walk this per-process page table from software for
+ * the GPU fault path.  phys == 0 means the page table really lacks the
+ * mapping; a non-zero phys means the table has it and the fault is a
+ * TLB/context issue.  Remove once the A620 fault is understood.
+ */
+phys_addr_t msm_iommu_pagetable_iova_to_phys(struct msm_mmu *mmu,
+					     unsigned long iova)
+{
+	struct msm_iommu_pagetable *pagetable;
+
+	if (!mmu)
+		return 0;
+	if (mmu->type == MSM_MMU_IOMMU)
+		return iommu_iova_to_phys(to_msm_iommu(mmu)->domain, iova);
+	if (mmu->type != MSM_MMU_IOMMU_PAGETABLE)
+		return 0;
+	pagetable = to_pagetable(mmu);
+	if (!pagetable->pgtbl_ops || !pagetable->pgtbl_ops->iova_to_phys)
+		return 0;
+	return pagetable->pgtbl_ops->iova_to_phys(pagetable->pgtbl_ops, iova);
+}
+
 /* based on iommu_pgsize() in iommu.c: */
 static size_t calc_pgsize(struct msm_iommu_pagetable *pagetable,
 			   unsigned long iova, phys_addr_t paddr,
@@ -190,6 +213,22 @@ static int msm_iommu_pagetable_map(struct msm_mmu *mmu, u64 iova,
 		if (!len)
 			break;
 
+		/*
+		 * With CONFIG_DMABUF_DEBUG, imported dma-bufs are handed to
+		 * us as a copy of the sg_table with the CPU view
+		 * (page_link/length) blanked; only the DMA view is valid
+		 * (see dma_buf_wrap_sg_table()).  Fall back to it so that
+		 * imported buffers get mapped instead of silently skipped.
+		 * This assumes the exporter's DMA addresses are physical,
+		 * which holds for the heaps msm can import from.
+		 */
+		if (!size) {
+			size = sg_dma_len(sg);
+			phys = sg_dma_address(sg);
+			if (!size)
+				continue;
+		}
+
 		if (size <= off) {
 			off -= size;
 			continue;
@@ -242,8 +281,9 @@ static void msm_iommu_pagetable_destroy(struct msm_mmu *mmu)
 	if (--iommu->pagetables == 0) {
 		adreno_smmu->set_ttbr0_cfg(adreno_smmu->cookie, NULL);
 
-		if (adreno_smmu->set_prr_bit) {
+		if (adreno_smmu->set_prr_bit)
 			adreno_smmu->set_prr_bit(adreno_smmu->cookie, false);
+		if (iommu->prr_page) {
 			__free_page(iommu->prr_page);
 			iommu->prr_page = NULL;
 		}
@@ -601,25 +641,47 @@ struct msm_mmu *msm_iommu_pagetable_create(struct msm_mmu *parent, bool kernel_m
 		}
 
 		BUG_ON(iommu->prr_page);
+		/*
+		 * We need a zero'd page for two reasons:
+		 *
+		 * 1) Reserve a known physical address to use when
+		 *    mapping NULL / sparsely resident regions
+		 * 2) Read back zero
+		 *
+		 * It appears the hw drops writes to the PRR region
+		 * on the floor, but reads actually return whatever
+		 * is in the PRR page.
+		 */
+		iommu->prr_page = alloc_page(GFP_KERNEL | __GFP_ZERO);
+		pr_info("VGPRR: prr_page phys=0x%llx\n",
+			(unsigned long long)page_to_phys(iommu->prr_page));
 		if (adreno_smmu->set_prr_bit) {
-			/*
-			 * We need a zero'd page for two reasons:
-			 *
-			 * 1) Reserve a known physical address to use when
-			 *    mapping NULL / sparsely resident regions
-			 * 2) Read back zero
-			 *
-			 * It appears the hw drops writes to the PRR region
-			 * on the floor, but reads actually return whatever
-			 * is in the PRR page.
-			 */
-			iommu->prr_page = alloc_page(GFP_KERNEL | __GFP_ZERO);
 			adreno_smmu->set_prr_addr(adreno_smmu->cookie,
 						  page_to_phys(iommu->prr_page));
 			adreno_smmu->set_prr_bit(adreno_smmu->cookie, true);
 		}
 	}
 	mutex_unlock(&iommu->init_lock);
+
+	/*
+	 * sm7250: the GFX PRR register interface is unusable (writes to
+	 * GFX_PRR_CFG_LADDR/UADDR hang the interconnect), so provide the same
+	 * NULL-page semantics in software: map the zero page read-only at
+	 * IOVA 0.  The GPU's CP reads IOVA 0 for missing descriptors and
+	 * expects zeros; without this a turnip submission dies with
+	 * "gpu fault ... iova=0x0 type=TRANSLATION source=CP".  The GPU VA
+	 * allocator starts at ADRENO_VM_START (4 GiB), so IOVA 0 is free.
+	 */
+	if (!adreno_smmu->set_prr_bit) {
+		size_t mapped = 0;
+
+		ret = pagetable->pgtbl_ops->map_pages(pagetable->pgtbl_ops, 0,
+				page_to_phys(iommu->prr_page), PAGE_SIZE, 1,
+				IOMMU_READ, GFP_KERNEL, &mapped);
+		if (ret)
+			dev_err(parent->dev, "failed to map NULL page: %d\n",
+				ret);
+	}
 
 	/* Needed later for TLB flush */
 	pagetable->parent = parent;

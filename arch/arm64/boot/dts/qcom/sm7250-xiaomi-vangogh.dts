@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/spmi/spmi.h>
+
+#include "sm7250.dtsi"
+
+/ {
+	model = "Xiaomi Mi 10 Lite Zoom (Vangogh)";
+	compatible = "xiaomi,vangogh", "qcom,sm7250", "qcom,lito-mtp", "qcom,lito", "qcom,mtp";
+	qcom,msm-id = <0x190 0x10000>;
+	qcom,board-id = <0x23 0>;
+	chassis-type = "handset";
+
+	aliases {
+		serial0 = &uart2;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "earlycon=qcom_geni,0x888000 console=ttyMSM0,115200n8 panic=10 oops=panic";
+	};
+
+	reserved-memory {
+		/* Fixed display regions from the Vangogh 4.19 live FDT. */
+		framebuffer@a0000000 {
+			reg = <0 0xa0000000 0 0x2300000>;
+			no-map;
+		};
+
+		memory@a2300000 {
+			reg = <0 0xa2300000 0 0x100000>;
+			no-map;
+		};
+
+		memory@ac000000 {
+			reg = <0 0xac000000 0 0x1000000>;
+			no-map;
+		};
+
+		/* Same pstore layout as the previously run Vangogh 5.10 kernel. */
+		ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0 0xb0000000 0 0x100000>;
+			record-size = <0>;
+			console-size = <0x80000>;
+			pmsg-size = <0x80000>;
+			ftrace-size = <0>;
+			no-map;
+		};
+	};
+};
+
+&memory {
+	/* Exact intervals from logs/fdt-4.19-live.dtb on the test handset. */
+	reg = <0 0x80000000 0 0x3bb00000>,
+	      <0 0xc0000000 0 0xc0000000>,
+	      <1 0x80000000 1 0>;
+};
+
+&tlmm {
+	vangogh_uart2_default: vangogh-uart2-default-state {
+		pins = "gpio36", "gpio37";
+		function = "qup02";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+&uart2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&vangogh_uart2_default>;
+	status = "okay";
+};
+
+&watchdog {
+	timeout-sec = <300>;
+};
+
+/* Leave devices that need board-specific supplies or firmware for later. */
+&gpucc {
+	status = "disabled";
+};
+
+&gpu_smmu {
+	status = "disabled";
+};
+
+&dispcc {
+	status = "disabled";
+};
+
+&refgen {
+	status = "disabled";
+};
+
+/* The shared DTSI refers to Picasso pin states even on disabled buses. */
+&i2c0 { /delete-property/ pinctrl-0; };
+&i2c1 { /delete-property/ pinctrl-0; };
+&i2c3 { /delete-property/ pinctrl-0; };
+&i2c6 { /delete-property/ pinctrl-0; };
+&i2c7 { /delete-property/ pinctrl-0; };
+&i2c8 { /delete-property/ pinctrl-0; status = "disabled"; };
+&i2c9 { /delete-property/ pinctrl-0; status = "disabled"; };
+&i2c10 { /delete-property/ pinctrl-0; };
+&i2c11 { /delete-property/ pinctrl-0; };
+
+&vamacro {
+	/delete-property/ vdd-micb-supply;
+	status = "disabled";
+};
+
+&rxmacro { status = "disabled"; };
+&txmacro { status = "disabled"; };
+&swr1 { status = "disabled"; };
+&swr2 { status = "disabled"; };
+&lpass_tlmm { status = "disabled"; };
+
+&dsi0_out {
+	/delete-property/ remote-endpoint;
+};
+
+/*
+ * Buttons.  The system DTB is built from sm7250-xiaomi-vangogh-usbserial.dts,
+ * while the recovery DTBs include this base file instead.  Without these
+ * nodes the recovery DTB has no gpio-keys/pwrkey/resin input devices, so
+ * minui never sees Volume/Power events.  Keep in sync with the identical
+ * block in sm7250-xiaomi-vangogh-usbserial.dts.
+ */
+/ {
+	gpio-keys {
+		compatible = "gpio-keys";
+		label = "gpio-keys";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&key_vol_up_default>;
+
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&pm8150l_gpios 5 GPIO_ACTIVE_LOW>;
+			linux,code = <115>; /* KEY_VOLUMEUP */
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+};
+
+&pm8150l_gpios {
+	key_vol_up_default: key-vol-up-state {
+		pins = "gpio5";
+		function = "normal";
+		bias-pull-up;
+		input-enable;
+		power-source = <0>;
+	};
+};
+
+&spmi_bus {
+	pmic@0 {
+		pon: pon@800 {
+			compatible = "qcom,pm8998-pon";
+			reg = <0x0800>;
+
+			pon_pwrkey: pwrkey {
+				compatible = "qcom,pm8941-pwrkey";
+				interrupts = <0x0 0x8 0x0 IRQ_TYPE_EDGE_BOTH>;
+				debounce = <15625>;
+				bias-pull-up;
+				linux,code = <116>; /* KEY_POWER */
+			};
+
+			pon_resin: resin {
+				compatible = "qcom,pm8941-resin";
+				interrupts = <0x0 0x8 0x1 IRQ_TYPE_EDGE_BOTH>;
+				debounce = <15625>;
+				bias-pull-up;
+				linux,code = <114>; /* KEY_VOLUMEDOWN */
+			};
+		};
+	};
+};

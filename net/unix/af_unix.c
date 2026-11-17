@@ -103,6 +103,7 @@
 #include <linux/splice.h>
 #include <linux/string.h>
 #include <linux/uaccess.h>
+#include <linux/uio.h>
 #include <net/af_unix.h>
 #include <net/net_namespace.h>
 #include <net/scm.h>
@@ -111,6 +112,9 @@
 #include <uapi/linux/termios.h>
 
 #include "af_unix.h"
+
+/* vangogh bring-up diagnostics, enabled with vg.diag on the cmdline */
+extern bool vg_diag_enabled;
 
 static atomic_long_t unix_nr_socks;
 static struct hlist_head bsd_socket_buckets[UNIX_HASH_SIZE / 2];
@@ -1648,6 +1652,21 @@ static int unix_stream_connect(struct socket *sock, struct sockaddr_unsized *uad
 	if (err)
 		goto out;
 
+	/* vangogh bring-up: who connects to the property service socket? */
+	if (vg_diag_enabled && addr_len > (int)offsetof(struct sockaddr_un, sun_path) &&
+	    sunaddr->sun_path[0] == '/') {
+		char vgp[108];
+		size_t n = min_t(size_t,
+				 addr_len - offsetof(struct sockaddr_un, sun_path),
+				 sizeof(vgp) - 1);
+
+		memcpy(vgp, sunaddr->sun_path, n);
+		vgp[n] = '\0';
+		if (strstr(vgp, "property"))
+			pr_info("VGPROP: connect pid=%d comm=%s path=%s\n",
+				current->pid, current->comm, vgp);
+	}
+
 	err = BPF_CGROUP_RUN_PROG_UNIX_CONNECT_LOCK(sk, uaddr, &addr_len);
 	if (err)
 		goto out;
@@ -2391,6 +2410,21 @@ static int unix_stream_sendmsg(struct socket *sock, struct msghdr *msg,
 	struct scm_cookie scm;
 	bool fds_sent = false;
 	int err, sent = 0;
+
+	/* vangogh bring-up: what does ueventd write over unix sockets? */
+	if (vg_diag_enabled && !strncmp(current->comm, "ueventd", 7))
+		pr_info("VGPROP: sendmsg pid=%d comm=%s len=%zu\n",
+			current->pid, current->comm, len);
+
+	/* 4-byte messages from init are property-service result codes. */
+	if (vg_diag_enabled && len == 4 && !strncmp(current->comm, "init", 4)) {
+		struct iov_iter it = msg->msg_iter;
+		u32 v = 0;
+
+		if (copy_from_iter(&v, sizeof(v), &it) == sizeof(v))
+			pr_info("VGPROP: resp pid=%d comm=%s val=%#x\n",
+				current->pid, current->comm, v);
+	}
 
 	err = scm_send(sock, msg, &scm, false);
 	if (err < 0)

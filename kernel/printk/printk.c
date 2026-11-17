@@ -939,6 +939,8 @@ static int devkmsg_open(struct inode *inode, struct file *file)
 
 	ratelimit_default_init(&user->rs);
 	ratelimit_set_flags(&user->rs, RATELIMIT_MSG_ON_RELEASE);
+	/* vangogh bring-up: keep userspace (init/libc) failure lines in kmsg. */
+	user->rs.burst = 200000;
 
 	mutex_init(&user->lock);
 

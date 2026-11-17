@@ -111,6 +111,9 @@
 
 #define SELINUX_INODE_INIT_XATTRS 1
 
+/* vangogh bring-up diagnostics, enabled with vg.diag on the cmdline */
+extern bool vg_diag_enabled;
+
 struct selinux_state selinux_state;
 
 /* SECMARK reference count */
@@ -119,14 +122,27 @@ static atomic_t selinux_secmark_refcount = ATOMIC_INIT(0);
 #ifdef CONFIG_SECURITY_SELINUX_DEVELOP
 static int selinux_enforcing_boot __initdata;
 
+/* vangogh bring-up diagnostics: keep the parsed boot state accessible after
+ * init memory is freed, and expose the live enforcing flag for early logging. */
+int vangogh_selinux_boot_param = -1;
+
 static int __init enforcing_setup(char *str)
 {
 	unsigned long enforcing;
-	if (!kstrtoul(str, 0, &enforcing))
+	if (!kstrtoul(str, 0, &enforcing)) {
 		selinux_enforcing_boot = enforcing ? 1 : 0;
+		vangogh_selinux_boot_param = selinux_enforcing_boot;
+	}
 	return 1;
 }
 __setup("enforcing=", enforcing_setup);
+
+int vangogh_selinux_enforcing_now(void)
+{
+	return enforcing_enabled();
+}
+EXPORT_SYMBOL_GPL(vangogh_selinux_enforcing_now);
+EXPORT_SYMBOL_GPL(vangogh_selinux_boot_param);
 #else
 #define selinux_enforcing_boot 1
 #endif
@@ -5623,13 +5639,20 @@ static int selinux_socket_getpeersec_stream(struct socket *sock,
 	    sksec->sclass == SECCLASS_TCP_SOCKET ||
 	    sksec->sclass == SECCLASS_SCTP_SOCKET)
 		peer_sid = sksec->peer_sid;
-	if (peer_sid == SECSID_NULL)
+	if (peer_sid == SECSID_NULL) {
+		if (vg_diag_enabled)
+			pr_info("VGPEER: pid=%d comm=%s sclass=%u NULL\n",
+				current->pid, current->comm, sksec->sclass);
 		return -ENOPROTOOPT;
+	}
 
 	err = security_sid_to_context(peer_sid, &scontext,
 				      &scontext_len);
 	if (err)
 		return err;
+	if (vg_diag_enabled)
+		pr_info("VGPEER: pid=%d comm=%s sclass=%u sid=%u ctx=%s\n",
+			current->pid, current->comm, sksec->sclass, peer_sid, scontext);
 	if (scontext_len > len) {
 		err = -ERANGE;
 		goto out_len;

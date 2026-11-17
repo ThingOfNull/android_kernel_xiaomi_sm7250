@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: GPL-2.0-only
+#
+# Qualcomm PMIC charger / gauge drivers, ported from the vendor 5.10 tree
+# (vendored for the vangogh / SM7250 bring-up).
+
+config QPNP_SMB5
+	tristate "SMB5 Battery Charger"
+	depends on POWER_SUPPLY
+	select QPNP_REVID
+	help
+	  Say Y to enable support for the SMB5 charging peripheral
+	  (PM7250B on vangogh).
+
+config QPNP_QG
+	tristate "QPNP QG Battery Gauge"
+	depends on POWER_SUPPLY
+	select QPNP_REVID
+	help
+	  Say Y to enable support for the QPNP QG battery gauge
+	  (PM7250B on vangogh).

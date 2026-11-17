@@ -127,3 +127,10 @@ config OF_NUMA
 	bool
 
 endif # OF
+
+config OF_BATTERYDATA
+	bool
+	default y
+	help
+	  Helper routines for parsing Qualcomm battery-data profiles from
+	  device tree (used by the vendored PMIC charger/gauge drivers).

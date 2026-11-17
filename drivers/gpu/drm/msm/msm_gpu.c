@@ -590,6 +590,62 @@ out_unlock:
 	msm_gpu_retire(gpu);
 }
 
+/*
+ * Bring-up diagnostic: print the faulting submit's VM mappings so a fault
+ * address can be classified as "mapped but not in the SMMU" (kernel bug)
+ * vs "outside every BO" (userspace/command-stream bug).  Remove once the
+ * A620 fault is understood.
+ */
+static void vg_dump_fault_vm(struct msm_gem_submit *submit, u64 iova)
+{
+	struct drm_exec exec;
+	struct drm_gpuva *vma;
+
+	if (!submit->vm)
+		return;
+
+	pr_err("VGFVM: fault iova=%#llx vm=%p\n", iova, submit->vm);
+	{
+		struct msm_mmu *mmu = to_msm_vm(submit->vm)->mmu;
+		phys_addr_t phys = msm_iommu_pagetable_iova_to_phys(mmu, iova);
+
+		pr_err("VGFPHYS: iova=%#llx mmu_type=%d phys=%pa\n", iova,
+		       mmu ? mmu->type : -1, &phys);
+	}
+	if (msm_context_is_vmbind(submit->queue->ctx)) {
+		drm_exec_init(&exec, DRM_EXEC_IGNORE_DUPLICATES, 0);
+		drm_exec_until_all_locked(&exec) {
+			drm_exec_lock_obj(&exec, drm_gpuvm_resv_obj(submit->vm));
+			drm_exec_retry_on_contention(&exec);
+			drm_gpuvm_for_each_va (vma, submit->vm) {
+				if (!vma->gem.obj)
+					continue;
+				drm_exec_lock_obj(&exec, vma->gem.obj);
+				drm_exec_retry_on_contention(&exec);
+			}
+		}
+
+		drm_gpuvm_for_each_va (vma, submit->vm) {
+			u64 start = vma->va.addr;
+			u64 end = start + vma->va.range;
+
+			pr_err("VGFVM: %#llx-%#llx len=%#llx%s\n", start, end,
+			       (unsigned long long)vma->va.range,
+			       (iova >= start && iova < end) ? " HIT" : "");
+		}
+		drm_exec_fini(&exec);
+	} else {
+		for (unsigned i = 0; i < submit->nr_bos; i++) {
+			struct drm_gem_object *obj = submit->bos[i].obj;
+			u64 start = submit->bos[i].iova;
+			u64 end = start + (obj ? obj->size : 0);
+
+			pr_err("VGFVM: [%u] %#llx-%#llx%s\n", i, start, end,
+			       (iova >= start && iova < end) ? " HIT" : "");
+		}
+	}
+}
+
 void msm_gpu_fault_crashstate_capture(struct msm_gpu *gpu, struct msm_gpu_fault_info *fault_info)
 {
 	struct msm_gem_submit *submit;
@@ -600,6 +656,8 @@ void msm_gpu_fault_crashstate_capture(struct msm_gpu *gpu, struct msm_gpu_fault_
 	mutex_lock(&gpu->lock);
 
 	submit = find_submit(cur_ring, cur_ring->memptrs->fence + 1);
+	if (submit && fault_info)
+		vg_dump_fault_vm(submit, fault_info->iova);
 	if (submit && submit->fault_dumped)
 		goto resume_smmu;
 

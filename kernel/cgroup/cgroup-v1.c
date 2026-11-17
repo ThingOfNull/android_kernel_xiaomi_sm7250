@@ -962,6 +962,22 @@ int cgroup1_parse_param(struct fs_context *fc, struct fs_parameter *param)
 			ctx->subsys_mask |= (1 << i);
 			return 0;
 		}
+		/*
+		 * vangogh bring-up: Android userspace on MSM platforms mounts
+		 * legacy vendor cgroup v1 controllers that mainline does not
+		 * provide (e.g. "schedtune", a Qualcomm scheduler tuning
+		 * controller).  Treat such an unknown name as a named
+		 * hierarchy so the mount succeeds and Android's cgroup setup
+		 * (libprocessgroup) can continue; no controller is attached.
+		 * Revisit if a real schedtune port is needed.
+		 */
+		if (!ctx->name) {
+			ctx->name = kstrdup(param->key, GFP_KERNEL);
+			if (!ctx->name)
+				return -ENOMEM;
+			ctx->none = true;
+			return 0;
+		}
 		return invalfc(fc, "Unknown subsys name '%s'", param->key);
 	}
 	if (opt < 0)

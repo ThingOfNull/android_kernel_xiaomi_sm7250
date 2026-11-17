@@ -189,6 +189,15 @@ static inline int qcom_scm_qseecom_app_send(u32 app_id,
 
 #endif /* CONFIG_QCOM_QSEECOM */
 
+/*
+ * Raw vendor SMC call: fn_id encodes owner (bits 29:24), service (bits 15:8)
+ * and command (bits 7:0) as used by downstream Qualcomm drivers (qseecom).
+ * @args must hold 10 entries, @ret receives 3 result values.
+ */
+#define QCOM_SCM_VENDOR_ARGS	10
+#define QCOM_SCM_VENDOR_RETS	3
+int qcom_scm_vendor_call(u32 fn_id, u32 arginfo, const u64 *args, u64 *ret);
+
 int qcom_scm_qtee_invoke_smc(phys_addr_t inbuf, size_t inbuf_size,
 			     phys_addr_t outbuf, size_t outbuf_size,
 			     u64 *result, u64 *response_type);

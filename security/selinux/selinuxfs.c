@@ -13,6 +13,11 @@
  */
 
 #include <linux/kernel.h>
+#include <linux/delay.h>
+#include <linux/workqueue.h>
+#include <linux/jiffies.h>
+#include <linux/sched/signal.h>
+#include <linux/nsproxy.h>
 #include <linux/pagemap.h>
 #include <linux/slab.h>
 #include <linux/vmalloc.h>
@@ -32,6 +37,8 @@
 #include <linux/uaccess.h>
 #include <linux/kobject.h>
 #include <linux/ctype.h>
+#include <linux/rbtree.h>
+#include "../../fs/mount.h"	/* vangogh bring-up: dump init mount ns */
 
 /* selinuxfs pseudo filesystem for exporting the security policy API.
    Based on the proc code and the fs/nfsd/nfsctl.c code. */
@@ -597,20 +604,209 @@ static const struct file_operations sel_load_ops = {
 	.llseek		= generic_file_llseek,
 };
 
+/* vangogh bring-up: /access call counters + a delayed summary printed to the
+ * kernel console so the numbers survive even when the serial console drops
+ * lines.  All of this is diagnostic only. */
+static atomic_t vg_n_calls = ATOMIC_INIT(0);
+static atomic_t vg_n_t99 = ATOMIC_INIT(0);
+static atomic_t vg_n_probe = ATOMIC_INIT(0);
+static atomic_t vg_n_unres = ATOMIC_INIT(0);
+static atomic_t vg_n_pre = ATOMIC_INIT(0);
+static int vg_sum_done;
+static atomic_t vg_n_ctx = ATOMIC_INIT(0);
+static char vg_last_tcon[128];
+static char vg_last_ctx[128];
+static void *vg_last_mnt __read_mostly;
+
+static void vg_summary_work(struct work_struct *w);
+static DECLARE_DELAYED_WORK(vg_summary, vg_summary_work);
+
+/* vangogh bring-up diagnostics, enabled with vg.diag on the cmdline */
+extern bool vg_diag_enabled;
+
+static atomic_t vg_n_open_txn = ATOMIC_INIT(0);
+
+/* Count successful opens of the transaction nodes (access/context).  If the
+ * boot-time userspace property checks stop calling into the kernel this tells
+ * us whether the file is still being opened at all. */
+static int sel_txn_open(struct inode *inode, struct file *file)
+{
+	if (vg_diag_enabled &&
+	    (inode->i_ino == SEL_ACCESS || inode->i_ino == SEL_CONTEXT)) {
+		if (atomic_inc_return(&vg_n_open_txn) <= 30)
+			pr_info("VGOPEN: ino=%lu name=%s pid=%d comm=%s\n",
+				inode->i_ino,
+				inode->i_ino == SEL_ACCESS ? "access" : "context",
+				current->pid, current->comm);
+	}
+	return 0;
+}
+
+/* vangogh bring-up: from a kernel worker (same initial mount namespace as
+ * init's bootstrap namespace), replay what libselinux's
+ * security_compute_av_flags_raw() does: open /sys/fs/selinux/access and write
+ * a query.  Locates the point where the boot-time property checks stop
+ * reaching the kernel. */
+static void vg_mnt_probe(void)
+{
+	struct mnt_namespace *mns = current->nsproxy ? current->nsproxy->mnt_ns : NULL;
+	struct mnt_namespace *ins = NULL;
+	struct task_struct *g;
+	struct path p;
+	struct file *f;
+	char *out;
+	ssize_t n;
+	int rc;
+	loff_t pos;
+
+	rcu_read_lock();
+	for_each_process(g) {
+		if (g->pid == 1) {
+			ins = g->nsproxy ? g->nsproxy->mnt_ns : NULL;
+			break;
+		}
+	}
+	rcu_read_unlock();
+
+	pr_info("VGMNT: cur_ns=%px init_ns=%px same=%d\n", mns, ins, mns == ins);
+
+	/* Dump the init mount namespace straight from the kernel structure: the
+	 * kworker's fs->root is reset to nullfs once PID 1 unshares its
+	 * filesystem state, so path lookups from here are unreliable. */
+	if (ins && ins->root) {
+		struct mount *m;
+		struct rb_node *n;
+		unsigned cnt = 0;
+		bool saw_selinux = false;
+
+		pr_info("VGMNT: nr_mounts=%u root_type=%s root_dev=%s\n",
+			ins->nr_mounts, ins->root->mnt.mnt_sb->s_type->name,
+			ins->root->mnt_devname ? ins->root->mnt_devname : "-");
+		rcu_read_lock();
+		for (n = rb_first(&ins->mounts); n; n = rb_next(n)) {
+			m = rb_entry(n, struct mount, mnt_node);
+			cnt++;
+			if (!strcmp(m->mnt.mnt_sb->s_type->name, "selinuxfs"))
+				saw_selinux = true;
+			if (cnt <= 64)
+				pr_info("VGMNT: [%u] type=%s dev=%s mp=%s mflags=%x\n",
+					cnt, m->mnt.mnt_sb->s_type->name,
+					m->mnt_devname ? m->mnt_devname : "-",
+					m->mnt_mountpoint ?
+						m->mnt_mountpoint->d_name.name : "-",
+					m->mnt.mnt_flags);
+		}
+		rcu_read_unlock();
+		pr_info("VGMNT: dumped=%u selinuxfs=%d\n", cnt, saw_selinux);
+
+		/* Resolve the selinuxfs path from the namespace root, the way
+		 * init's own lookups do. */
+		{
+			struct path root_path = {
+				.mnt = &ins->root->mnt,
+				.dentry = ins->root->mnt.mnt_root,
+			};
+
+			rc = vfs_path_lookup(root_path.dentry, root_path.mnt,
+					     "sys/fs/selinux/access",
+					     LOOKUP_FOLLOW, &p);
+			pr_info("VGMNT: rooted lookup rc=%d\n", rc);
+			if (!rc) {
+				pr_info("VGMNT: found type=%s rdonly=%d\n",
+					p.dentry->d_sb->s_type->name,
+					sb_rdonly(p.dentry->d_sb));
+				path_put(&p);
+			}
+		}
+	}
+
+	out = kmalloc(SIMPLE_TRANSACTION_LIMIT + 1, GFP_KERNEL);
+	if (!out)
+		return;
+	memset(out, 0, SIMPLE_TRANSACTION_LIMIT + 1);
+	{
+		const char *q = "u:r:init:s0 u:object_r:cold_boot_done_prop:s0 99 1";
+
+		f = filp_open("/sys/fs/selinux/access", O_RDWR, 0);
+		if (IS_ERR(f)) {
+			pr_info("VGMNT: access open err=%ld\n", PTR_ERR(f));
+			kfree(out);
+			return;
+		}
+		pos = 0;
+		n = kernel_write(f, q, strlen(q), &pos);
+		pr_info("VGMNT: access write rc=%zd\n", n);
+		pos = 0;
+		n = kernel_read(f, out, SIMPLE_TRANSACTION_LIMIT, &pos);
+		pr_info("VGMNT: access read rc=%zd resp='%.64s'\n",
+			n, n > 0 ? out : "");
+	}
+	filp_close(f, NULL);
+	kfree(out);
+}
+
+static void vg_summary_work(struct work_struct *w)
+{
+	pr_info("V73SUM: opens=%d n=%d calls=%d t99=%d probe=%d unres=%d pre=%d ctx=%d enforcing=%d\n",
+		atomic_read(&vg_n_open_txn), vg_sum_done,
+		atomic_read(&vg_n_calls), atomic_read(&vg_n_t99),
+		atomic_read(&vg_n_probe), atomic_read(&vg_n_unres),
+		atomic_read(&vg_n_pre), atomic_read(&vg_n_ctx), enforcing_enabled());
+	pr_info("V73SUM: last_tcon=%s last_ctx=%s last_mnt=%px\n",
+		vg_last_tcon, vg_last_ctx, vg_last_mnt);
+	{
+		struct task_struct *g, *t;
+		int cnt = 0;
+		rcu_read_lock();
+		for_each_process(g) {
+			if (g->pid != 1)
+				continue;
+			for_each_thread(g, t) {
+				if (cnt++ < 12)
+					pr_info("V73T: tid=%d comm=%s mnt_ns=%px\n",
+						t->pid, t->comm,
+						t->nsproxy ? t->nsproxy->mnt_ns : NULL);
+			}
+		}
+		rcu_read_unlock();
+	}
+	if (vg_sum_done < 2)
+		vg_mnt_probe();
+	if (++vg_sum_done < 4)
+		schedule_delayed_work(&vg_summary, 6 * HZ);
+}
+
 static ssize_t sel_write_context(struct file *file, char *buf, size_t size)
 {
 	char *canon = NULL;
 	u32 sid, len;
 	ssize_t length;
 
+	if (vg_diag_enabled) {
+		atomic_inc(&vg_n_ctx);
+		snprintf(vg_last_ctx, sizeof(vg_last_ctx), "%.100s", buf);
+	}
+
 	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
 			      SECCLASS_SECURITY, SECURITY__CHECK_CONTEXT, NULL);
-	if (length)
+	if (length) {
+		if (vg_diag_enabled)
+			pr_info("VGCTX2: check_context denied rc=%zd pid=%d comm=%s scon=%u buf=%.64s\n",
+				length, current->pid, current->comm, current_sid(), buf);
 		goto out;
+	}
 
 	length = security_context_to_sid(buf, size, &sid, GFP_KERNEL);
-	if (length)
+	if (length) {
+		if (vg_diag_enabled)
+			pr_info("VGCTX2: ctx_to_sid failed rc=%zd pid=%d comm=%s buf=%.80s\n",
+				length, current->pid, current->comm, buf);
 		goto out;
+	}
+	if (vg_diag_enabled && (strstr(buf, "cold_boot") ||
+	    strstr(buf, "init_service") || strstr(buf, "gsid")))
+		pr_info("VGCTX2: ctx_to_sid ok sid=%u pid=%d comm=%s buf=%.80s\n",
+			sid, current->pid, current->comm, buf);
 
 	length = security_sid_to_context(sid, &canon, &len);
 	if (length)
@@ -774,6 +970,7 @@ static ssize_t selinux_transaction_write(struct file *file, const char __user *b
 }
 
 static const struct file_operations transaction_ops = {
+	.open		= sel_txn_open,
 	.write		= selinux_transaction_write,
 	.read		= simple_transaction_read,
 	.release	= simple_transaction_release,
@@ -793,11 +990,30 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
 	u16 tclass;
 	struct av_decision avd;
 	ssize_t length;
+	/* vangogh bring-up diagnostic: show what userspace asks and what the
+	 * kernel answers. Bounded to avoid flooding the serial console. */
+	static atomic_t vg_avc_dbg = ATOMIC_INIT(0);
+	bool vg_dbg = vg_diag_enabled && atomic_inc_return(&vg_avc_dbg) <= 40;
+	int vg_first = atomic_inc_return(&vg_n_calls) == 1;
+	extern bool vangogh_selinux_user_permissive;
+extern bool vg_diag_enabled;
+
+	if (current->nsproxy)
+		vg_last_mnt = current->nsproxy->mnt_ns;
+
+	if (vg_diag_enabled && vg_first)
+		schedule_delayed_work(&vg_summary, 6 * HZ);
 
 	length = avc_has_perm(current_sid(), SECINITSID_SECURITY,
 			      SECCLASS_SECURITY, SECURITY__COMPUTE_AV, NULL);
-	if (length)
+	if (length) {
+		static atomic_t vg_pre = ATOMIC_INIT(0);
+		atomic_inc(&vg_n_pre);
+		if (vg_diag_enabled && atomic_inc_return(&vg_pre) <= 5)
+			pr_info("V73AV2: precheck denied (%zd) enforcing=%d\n",
+				length, enforcing_enabled());
 		goto out;
+	}
 
 	length = -ENOMEM;
 	scon = kzalloc(size + 1, GFP_KERNEL);
@@ -814,14 +1030,54 @@ static ssize_t sel_write_access(struct file *file, char *buf, size_t size)
 		goto out;
 
 	length = security_context_str_to_sid(scon, &ssid, GFP_KERNEL);
-	if (length)
+	if (length) {
+		atomic_inc(&vg_n_unres);
+		if (vg_dbg || (vg_diag_enabled && strstr(scon, "init")))
+			pr_info("V73AV2: scon '%s' unresolved (%zd)\n", scon, length);
 		goto out;
+	}
 
 	length = security_context_str_to_sid(tcon, &tsid, GFP_KERNEL);
-	if (length)
+	if (length) {
+		atomic_inc(&vg_n_unres);
+		if (vg_diag_enabled)
+			pr_info("V73AV2: pid=%d comm=%s tcon '%s' unresolved (%zd)\n",
+			current->pid, current->comm, tcon, length);
 		goto out;
+	}
+
+	/* vangogh bring-up probe: for the property types whose userspace
+	 * checks keep failing, hand back -EINVAL.  libselinux tolerates EINVAL
+	 * as an allow when the kernel is permissive, so this both marks the
+	 * event on the console and (if the check ever reaches us) lets the
+	 * property set through.  Gated by the same vg.userpermissive knob. */
+	if (vangogh_selinux_user_permissive &&
+	    (strstr(tcon, "gsid") || strstr(tcon, "init_") ||
+	     strstr(tcon, "cold_boot"))) {
+		atomic_inc(&vg_n_probe);
+		if (vg_diag_enabled)
+			pr_info("V73AV4: pid=%d comm=%s %s %s %hu -> EINVAL probe\n",
+			current->pid, current->comm, scon, tcon, tclass);
+		length = -EINVAL;
+		goto out;
+	}
 
 	security_compute_av_user(ssid, tsid, tclass, &avd);
+	if (tclass == 99)
+		atomic_inc(&vg_n_t99);
+	if (vg_diag_enabled && atomic_read(&vg_n_calls) > 100 &&
+	    atomic_read(&vg_n_calls) <= 130)
+		pr_info("V73AV5: n=%d pid=%d %s %s %hu -> %x\n",
+			atomic_read(&vg_n_calls), current->pid, scon, tcon, tclass,
+			avd.allowed);
+	snprintf(vg_last_tcon, sizeof(vg_last_tcon), "%s/%hu", tcon, tclass);
+
+	if (vg_dbg || (vg_diag_enabled &&
+		       (strstr(tcon, "init_") || strstr(tcon, "gsid") ||
+			strstr(tcon, "cold_boot"))))
+		pr_info("V73AV2: pid=%d comm=%s %s %s %hu -> allowed=%x flags=%x\n",
+			current->pid, current->comm, scon, tcon, tclass,
+			avd.allowed, avd.flags);
 
 	length = scnprintf(buf, SIMPLE_TRANSACTION_LIMIT,
 			  "%x %x %x %x %u %x",

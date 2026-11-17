@@ -537,6 +537,15 @@ static int persistent_ram_post_init(struct persistent_ram_zone *prz, u32 sig,
 
 	sig ^= PERSISTENT_RAM_SIG;
 
+	/*
+	 * Vangogh bring-up: dump the raw zone header before validation can
+	 * reset it, so a reboot can tell "bootloader cleared DDR" (sig 0)
+	 * apart from "valid old buffer" (sig 0x43474244).  Temporary.
+	 */
+	pr_info("VGPRZ: %s phys=0x%llx size=%zu sig=0x%08x dsize=%zu dstart=%zu\n",
+		prz->label, (unsigned long long)prz->paddr, prz->size,
+		prz->buffer->sig, buffer_size(prz), buffer_start(prz));
+
 	if (prz->buffer->sig == sig) {
 		if (buffer_size(prz) == 0 && buffer_start(prz) == 0) {
 			pr_debug("found existing empty buffer\n");

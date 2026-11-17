@@ -1150,6 +1150,15 @@ config REGULATOR_QCOM_LCDB
 	  Qualcomm PM8150L PMIC. It provides the LDO (avdd) and NCP (avee)
 	  bias rails required by LCD panels on SM7250 devices.
 
+config REGULATOR_QCOM_AMOLED
+	tristate "QCOM PM8150L AMOLED AB/IBB regulator support"
+	depends on SPMI || COMPILE_TEST
+	help
+	  This driver registers the AMOLED AB (positive) and IBB (negative)
+	  bias rails of the Qualcomm PM8150L PMIC.  On SM7250 boards these
+	  rails are swire-controlled and feed the DSI panel's lab/ibb
+	  supplies.
+
 config REGULATOR_QCOM_REFGEN
 	tristate "Qualcomm REFGEN regulator driver"
 	depends on ARCH_QCOM || COMPILE_TEST

@@ -345,6 +345,49 @@ static int qcom_scm_call(struct device *dev, const struct qcom_scm_desc *desc,
 }
 
 /**
+ * qcom_scm_vendor_call() - Raw SMC call for downstream vendor drivers
+ * @fn_id:	Function id: owner << 24 | service << 8 | command
+ * @arginfo:	QCOM_SCM_ARGS() metadata describing the arguments
+ * @args:	Array of QCOM_SCM_VENDOR_ARGS arguments
+ * @ret:	Array of QCOM_SCM_VENDOR_RETS results
+ *
+ * Downstream Qualcomm drivers (e.g. qseecom) encode the owning entity,
+ * service and command into a single function id instead of using the
+ * separate fields of &struct qcom_scm_desc. This helper maps such calls
+ * onto the upstream SMC path.
+ *
+ * Return: 0 on success, negative error code on failure.
+ */
+int qcom_scm_vendor_call(u32 fn_id, u32 arginfo, const u64 *args, u64 *ret)
+{
+	struct qcom_scm_desc desc = {
+		.svc = (fn_id >> 8) & 0xff,
+		.cmd = fn_id & 0xff,
+		.arginfo = arginfo,
+		.owner = (fn_id >> 24) & 0x3f,
+	};
+	struct qcom_scm_res res;
+	int i, r;
+
+	if (!__scm)
+		return -ENODEV;
+
+	if ((arginfo & 0xf) > MAX_QCOM_SCM_ARGS)
+		return -EINVAL;
+
+	for (i = 0; i < MAX_QCOM_SCM_ARGS; i++)
+		desc.args[i] = args[i];
+
+	r = qcom_scm_call(__scm->dev, &desc, &res);
+
+	for (i = 0; i < MAX_QCOM_SCM_RETS; i++)
+		ret[i] = res.result[i];
+
+	return r;
+}
+EXPORT_SYMBOL_GPL(qcom_scm_vendor_call);
+
+/**
  * qcom_scm_call_atomic() - atomic variation of qcom_scm_call()
  * @dev:	device
  * @desc:	Descriptor structure containing arguments and return values

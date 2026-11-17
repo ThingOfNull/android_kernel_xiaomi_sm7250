@@ -347,3 +347,20 @@ config QCOM_UBWC_CONFIG
 	  (UBWC) engines across various IP blocks, which need to be initialized
 	  with coherent configuration data. This module functions as a single
 	  source of truth for that information.
+
+config VANGOGH_KLOG
+	bool "Vangogh periodic kmsg snapshot to the misc partition"
+	depends on ARCH_QCOM
+	help
+	  Write the printk ring buffer to the misc partition at offset 64 KiB
+	  every few seconds, so the log survives a hard reset (which clears
+	  DDR and therefore ramoops/pstore on vangogh).  The cadence is set
+	  with vangogh.dump=<first_ms>,<interval_ms>.  Read it back with
+	  tools/vlog.py from a recovery boot.
+
+config QPNP_REVID
+	tristate "QPNP PMIC revision ID"
+	depends on SPMI
+	help
+	  Support for the QPNP PMIC revision id peripheral, needed by the
+	  vendor SMB5 charger and QG gauge drivers.

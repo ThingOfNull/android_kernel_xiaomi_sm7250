@@ -183,19 +183,15 @@ static void qcom_adreno_smmu_set_prr_bit(const void *cookie, bool set)
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
 	struct arm_smmu_cfg *cfg = &smmu_domain->cfg;
 	u32 reg = 0;
-	int ret;
 
-	ret = pm_runtime_resume_and_get(smmu->dev);
-	if (ret < 0) {
-		dev_err(smmu->dev, "failed to get runtime PM: %d\n", ret);
-		return;
-	}
+	pm_runtime_resume_and_get(smmu->dev);
 
 	reg =  arm_smmu_cb_read(smmu, cfg->cbndx, ARM_SMMU_CB_ACTLR);
 	reg &= ~GFX_ACTLR_PRR;
 	if (set)
 		reg |= FIELD_PREP(GFX_ACTLR_PRR, 1);
 	arm_smmu_cb_write(smmu, cfg->cbndx, ARM_SMMU_CB_ACTLR, reg);
+
 	pm_runtime_put_autosuspend(smmu->dev);
 }
 
@@ -203,18 +199,14 @@ static void qcom_adreno_smmu_set_prr_addr(const void *cookie, phys_addr_t page_a
 {
 	struct arm_smmu_domain *smmu_domain = (void *)cookie;
 	struct arm_smmu_device *smmu = smmu_domain->smmu;
-	int ret;
 
-	ret = pm_runtime_resume_and_get(smmu->dev);
-	if (ret < 0) {
-		dev_err(smmu->dev, "failed to get runtime PM: %d\n", ret);
-		return;
-	}
+	pm_runtime_resume_and_get(smmu->dev);
 
 	writel_relaxed(lower_32_bits(page_addr),
 				smmu->base + ARM_SMMU_GFX_PRR_CFG_LADDR);
 	writel_relaxed(upper_32_bits(page_addr),
 				smmu->base + ARM_SMMU_GFX_PRR_CFG_UADDR);
+
 	pm_runtime_put_autosuspend(smmu->dev);
 }
 
@@ -393,8 +385,16 @@ static int qcom_adreno_smmu_init_context(struct arm_smmu_domain *smmu_domain,
 	priv->set_prr_bit = NULL;
 	priv->set_prr_addr = NULL;
 
+	/*
+	 * PRR (GFX_PRR_CFG_LADDR/UADDR, plus the ACTLR bit) is only usable on
+	 * the SMMU-500 revisions that implement it.  sm8250 is excluded
+	 * upstream; sm7250 (lito) hangs the interconnect with IRQs off on the
+	 * first write to 0x6008/0x600C, and QTI's own 5.10 driver for sm7250
+	 * never programs PRR at all, so exclude it the same way.
+	 */
 	if (of_device_is_compatible(np, "qcom,smmu-500") &&
 	    !of_device_is_compatible(np, "qcom,sm8250-smmu-500") &&
+	    !of_device_is_compatible(np, "qcom,sm7250-smmu-500") &&
 	    of_device_is_compatible(np, "qcom,adreno-smmu")) {
 		priv->set_prr_bit = qcom_adreno_smmu_set_prr_bit;
 		priv->set_prr_addr = qcom_adreno_smmu_set_prr_addr;

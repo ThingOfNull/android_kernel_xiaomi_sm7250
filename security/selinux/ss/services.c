@@ -49,7 +49,25 @@
 #include <linux/parser.h>
 #include <linux/vmalloc.h>
 #include <linux/lsm_hooks.h>
+#include <linux/init.h>
 #include <net/netlabel.h>
+
+/*
+ * vangogh bring-up debug: mark userspace AV queries permissive while the
+ * kernel itself is permissive. The device libselinux keeps its avc_enforcing
+ * cache at 1 on this kernel, which blocks init's own property sets and hangs
+ * the boot at wait_for_coldboot_done. Only enabled with vg.userpermissive=1;
+ * remove together with the other bring-up shims once SELinux is verified.
+ */
+bool vangogh_selinux_user_permissive;
+static bool vg_up_reported;
+
+static int __init vg_userperm_setup(char *str)
+{
+	vangogh_selinux_user_permissive = true;
+	return 0;
+}
+early_param("vg.userpermissive", vg_userperm_setup);
 
 #include "flask.h"
 #include "avc.h"
@@ -1202,6 +1220,13 @@ void security_compute_av_user(u32 ssid,
 	rcu_read_lock();
 	policy = rcu_dereference(selinux_state.policy);
 	avd_init(policy, avd);
+	if (!vg_up_reported) {
+		vg_up_reported = true;
+		pr_info("V73AV: param=%d enforcing=%d\n",
+			vangogh_selinux_user_permissive, enforcing_enabled());
+	}
+	if (vangogh_selinux_user_permissive && !enforcing_enabled())
+		goto allow;
 	if (!selinux_initialized())
 		goto allow;
 

@@ -398,6 +398,10 @@ static void gs_rx_push(struct work_struct *work)
 			break;
 		}
 
+		/* V73RX: bring-up probe - did host data reach the gadget? */
+		pr_info_ratelimited("V73RX: port%d actual=%u tty=%px\n",
+				    port->port_num, req->actual, tty);
+
 		/* push data to (open) tty */
 		if (req->actual && tty) {
 			char		*packet = req->buf;

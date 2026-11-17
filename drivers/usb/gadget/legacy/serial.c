@@ -100,6 +100,20 @@ MODULE_PARM_DESC(n_ports, "number of ports to create, default=1");
 
 static bool enable = true;
 
+/*
+ * Vangogh bring-up: leave the dwc3 UDC free for a configfs gadget (adbd).
+ * The recovery userspace binds ffs.adb via configfs; a built-in g_serial
+ * binds the UDC at probe time and blocks that, so allow opting out.
+ */
+static bool vg_nogserial;
+
+static int __init vg_nogserial_setup(char *str)
+{
+	vg_nogserial = true;
+	return 1;
+}
+__setup("vg.nogserial", vg_nogserial_setup);
+
 static int switch_gserial_enable(bool do_enable);
 
 static int enable_set(const char *s, const struct kernel_param *kp)
@@ -310,7 +324,7 @@ static int __init gserial_init(void)
 	}
 	strings_dev[STRING_DESCRIPTION_IDX].s = serial_config_driver.label;
 
-	if (!enable)
+	if (!enable || vg_nogserial)
 		return 0;
 
 	return usb_composite_probe(&gserial_driver);

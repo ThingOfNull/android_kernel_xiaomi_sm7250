@@ -339,19 +339,13 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	wdt->wdd.timeout = min(wdt->wdd.max_timeout, 30U);
 	watchdog_init_timeout(&wdt->wdd, 0, dev);
 
-	/* Keep the Picasso bring-up watchdog stopped before registering it. */
-	if (of_device_is_compatible(np, "qcom,apss-wdt-sm7250")) {
-		qcom_wdt_stop(&wdt->wdd);
-		dev_info(dev, "watchdog stopped for SM7250 bring-up\n");
-	}
-
 	/*
 	 * If WDT is already running, call WDT start which
 	 * will stop the WDT, set timeouts as bootloader
 	 * might use different ones and set running bit
 	 * to inform the WDT subsystem to ping the WDT
 	 */
-	if (qcom_wdt_is_running(&wdt->wdd)) {
+	if (qcom_wdt_is_running(&wdt->wdd) || of_machine_is_compatible("xiaomi,vangogh")) {
 		qcom_wdt_start(&wdt->wdd);
 		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
 	}

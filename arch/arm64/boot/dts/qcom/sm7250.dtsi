@@ -449,12 +449,33 @@
 			required-opps = <&rpmhpd_opp_svs>;
 		};
 	};
-	soc@0 {
+	soc {
 		#address-cells = <2>;
 		#size-cells = <2>;
 		ranges = <0 0 0 0 16 0>;
 		dma-ranges = <0 0 0 0 16 0>;
 		compatible = "simple-bus";
+
+		/*
+		 * Downstream-compatible QSEECOM interface used by the vendor
+		 * qseecomd / keymaster userspace (drivers/misc/qseecom_vendor).
+		 * Matches the 5.10 vendor node that probes cleanly on this
+		 * device: TZ SCM version call returns qsee_version 0x1402000.
+		 */
+		qcom_seecom: qseecom@82200000 {
+			compatible = "qcom,qseecom";
+			reg = <0 0x82200000 0 0x3e00000>;
+			reg-names = "secapp-region";
+			qcom,hlos-num-ce-hw-instances = <1>;
+			qcom,hlos-ce-hw-instance = <0>;
+			qcom,qsee-ce-hw-instance = <0>;
+			qcom,disk-encrypt-pipe-pair = <2>;
+			qcom,support-fde;
+			qcom,no-clock-support;
+			qcom,fde-key-size;
+			qcom,commonlib64-loaded-by-uefi;
+			qcom,qsee-reentrancy-support = <2>;
+		};
 		intc: interrupt-controller@17a00000 {
 			compatible = "arm,gic-v3";
 			reg = <0 0x17a00000 0 0x10000 0 0x17a60000 0 0x100000>;

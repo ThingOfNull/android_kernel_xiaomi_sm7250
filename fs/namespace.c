@@ -2042,6 +2042,11 @@ int path_umount(const struct path *path, int flags)
 	struct mount *mnt = real_mount(path->mnt);
 	int ret;
 
+	pr_info("VGUMNT: pid=%d comm=%s flags=%x dev=%s type=%s mflags=%x\n",
+		current->pid, current->comm, flags,
+		mnt->mnt_devname ? mnt->mnt_devname : "-",
+		mnt->mnt.mnt_sb->s_type->name, mnt->mnt.mnt_flags);
+
 	ret = can_umount(path, flags);
 	if (!ret)
 		ret = do_umount(mnt, flags);
@@ -4174,6 +4179,10 @@ int do_mount(const char *dev_name, const char __user *dir_name,
 {
 	struct path path __free(path_put) = {};
 	int ret;
+
+	pr_info("VGMOV: pid=%d comm=%s flags=%lx dev=%s type=%s\n",
+		current->pid, current->comm, flags,
+		dev_name ? dev_name : "-", type_page ? type_page : "-");
 
 	ret = user_path_at(AT_FDCWD, dir_name, LOOKUP_FOLLOW, &path);
 	if (ret)
