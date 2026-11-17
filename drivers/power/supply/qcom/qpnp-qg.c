@@ -20,6 +20,8 @@
 #include <linux/of_device.h>
 #include <linux/platform_device.h>
 #include <linux/power_supply.h>
+#include <linux/poll.h>
+#include <linux/wait.h>
 #include <linux/regmap.h>
 #include <linux/slab.h>
 #include <linux/timekeeping.h>
@@ -145,19 +147,19 @@ static int qg_read_ocv(struct qpnp_qg *chip, u32 *ocv_uv, u32 *ocv_raw, u8 type)
 	switch (type) {
 	case S3_GOOD_OCV:
 		addr = QG_S3_GOOD_OCV_V_DATA0_REG;
-		strlcpy(ocv_name, "S3_GOOD_OCV", 20);
+		strscpy(ocv_name, "S3_GOOD_OCV", 20);
 		break;
 	case S7_PON_OCV:
 		addr = QG_S7_PON_OCV_V_DATA0_REG;
-		strlcpy(ocv_name, "S7_PON_OCV", 20);
+		strscpy(ocv_name, "S7_PON_OCV", 20);
 		break;
 	case S3_LAST_OCV:
 		addr = QG_LAST_S3_SLEEP_V_DATA0_REG;
-		strlcpy(ocv_name, "S3_LAST_OCV", 20);
+		strscpy(ocv_name, "S3_LAST_OCV", 20);
 		break;
 	case SDAM_PON_OCV:
 		addr = QG_SDAM_PON_OCV_OFFSET;
-		strlcpy(ocv_name, "SDAM_PON_OCV", 20);
+		strscpy(ocv_name, "SDAM_PON_OCV", 20);
 		break;
 	default:
 		pr_err("Invalid OCV type %d\n", type);
@@ -3352,7 +3354,7 @@ static int qg_init_psy(struct qpnp_qg *chip)
 	int rc;
 
 	qg_psy_cfg.drv_data = chip;
-	qg_psy_cfg.of_node = chip->dev->of_node;
+	qg_psy_cfg.fwnode = dev_fwnode(chip->dev);
 	chip->qg_psy = devm_power_supply_register(chip->dev,
 				&qg_psy_desc, &qg_psy_cfg);
 	if (IS_ERR_OR_NULL(chip->qg_psy)) {
@@ -3506,7 +3508,6 @@ static int qg_device_release(struct inode *inode, struct file *file)
 }
 
 static const struct file_operations qg_fops = {
-	.owner		= THIS_MODULE,
 	.open		= qg_device_open,
 	.release	= qg_device_release,
 	.read		= qg_device_read,
@@ -3531,7 +3532,7 @@ static int qg_register_device(struct qpnp_qg *chip)
 		goto unregister_chrdev;
 	}
 
-	chip->qg_class = class_create(THIS_MODULE, "qg");
+	chip->qg_class = class_create("qg");
 	if (IS_ERR_OR_NULL(chip->qg_class)) {
 		pr_err("Failed to create qg class\n");
 		rc = -EINVAL;
@@ -3953,35 +3954,35 @@ use_pon_ocv:
 		if (chip->wa_flags & QG_PON_OCV_WA) {
 			if (ocv[S3_LAST_OCV].ocv_raw == FIFO_V_RESET_VAL) {
 				if (!ocv[SDAM_PON_OCV].ocv_uv) {
-					strlcpy(ocv_type, "S7_PON_SOC", 20);
+					strscpy(ocv_type, "S7_PON_SOC", 20);
 					ocv_uv = ocv[S7_PON_OCV].ocv_uv;
 				} else if (ocv[SDAM_PON_OCV].ocv_uv <=
 						ocv[S7_PON_OCV].ocv_uv) {
-					strlcpy(ocv_type, "S7_PON_SOC", 20);
+					strscpy(ocv_type, "S7_PON_SOC", 20);
 					ocv_uv = ocv[S7_PON_OCV].ocv_uv;
 				} else if (!shutdown[SDAM_VALID] &&
 					((ocv[SDAM_PON_OCV].ocv_uv -
 						ocv[S7_PON_OCV].ocv_uv) >
 						S7_ERROR_MARGIN_UV)) {
-					strlcpy(ocv_type, "S7_PON_SOC", 20);
+					strscpy(ocv_type, "S7_PON_SOC", 20);
 					ocv_uv = ocv[S7_PON_OCV].ocv_uv;
 				} else {
-					strlcpy(ocv_type, "SDAM_PON_SOC", 20);
+					strscpy(ocv_type, "SDAM_PON_SOC", 20);
 					ocv_uv = ocv[SDAM_PON_OCV].ocv_uv;
 				}
 			} else {
 				if (ocv[S3_LAST_OCV].ocv_uv >=
 						ocv[S7_PON_OCV].ocv_uv) {
-					strlcpy(ocv_type, "S3_LAST_SOC", 20);
+					strscpy(ocv_type, "S3_LAST_SOC", 20);
 					ocv_uv = ocv[S3_LAST_OCV].ocv_uv;
 				} else {
-					strlcpy(ocv_type, "S7_PON_SOC", 20);
+					strscpy(ocv_type, "S7_PON_SOC", 20);
 					ocv_uv = ocv[S7_PON_OCV].ocv_uv;
 				}
 			}
 		} else {
 			/* Use S7 PON OCV */
-			strlcpy(ocv_type, "S7_PON_SOC", 20);
+			strscpy(ocv_type, "S7_PON_SOC", 20);
 			ocv_uv = ocv[S7_PON_OCV].ocv_uv;
 		}
 
@@ -4018,7 +4019,7 @@ use_pon_ocv:
 			soc = calcualte_soc < shutdown[SDAM_SOC] ? (shutdown[SDAM_SOC] - 1) : shutdown[SDAM_SOC];
 			soc = (soc == 0) ? 1 : soc;
 			ocv_uv = shutdown[SDAM_OCV_UV];
-			strlcpy(ocv_type, "SHUTDOWN_SOC", 20);
+			strscpy(ocv_type, "SHUTDOWN_SOC", 20);
 			qg_dbg(chip, QG_DEBUG_PON, "Using SHUTDOWN_SOC @ PON\n");
 		} else {
 			#ifdef CONFIG_SMB1398_CHARGER
@@ -4616,8 +4617,6 @@ static int qg_alg_init(struct qpnp_qg *chip)
 #ifdef CONFIG_DEBUG_FS
 static void qg_create_debugfs(struct qpnp_qg *chip)
 {
-	struct dentry *entry;
-
 	chip->dfs_root = debugfs_create_dir("qgauge", NULL);
 	if (IS_ERR_OR_NULL(chip->dfs_root)) {
 		pr_err("Failed to create debugfs directory rc=%ld\n",
@@ -4625,12 +4624,7 @@ static void qg_create_debugfs(struct qpnp_qg *chip)
 		return;
 	}
 
-	entry = debugfs_create_u32("debug_mask", 0600, chip->dfs_root,
-			&qg_debug_mask);
-	if (IS_ERR_OR_NULL(entry)) {
-		pr_err("Failed to create debug_mask rc=%ld\n", (long)entry);
-		debugfs_remove_recursive(chip->dfs_root);
-	}
+	debugfs_create_u32("debug_mask", 0600, chip->dfs_root, &qg_debug_mask);
 }
 #else
 static void qg_create_debugfs(struct qpnp_qg *chip)
@@ -5217,14 +5211,14 @@ schedule_work:
 }
 
 #ifdef CONFIG_BQ2597X_CHARGE_PUMP
-static int calculate_delta_time(struct timespec *time_stamp, int *delta_time_s)
+static int calculate_delta_time(struct timespec64 *time_stamp, int *delta_time_s)
 {
-	struct timespec now_time;
+	struct timespec64 now_time;
 
 	/* default to delta time = 0 if anything fails */
 	*delta_time_s = 0;
 
-	get_monotonic_boottime(&now_time);
+	ktime_get_boottime_ts64(&now_time);
 	*delta_time_s = (now_time.tv_sec - time_stamp->tv_sec);
 
 	/* remember this time */
@@ -5281,7 +5275,7 @@ static void qg_battery_soc_smooth_tracking(struct qpnp_qg *chip)
 	int last_batt_soc = chip->param.batt_soc;
 	int time_since_last_change_sec;
 
-	struct timespec last_change_time = chip->param.last_soc_change_time;
+	struct timespec64 last_change_time = chip->param.last_soc_change_time;
 
 	calculate_delta_time(&last_change_time, &time_since_last_change_sec);
 
@@ -5904,7 +5898,7 @@ fail_device:
 	return rc;
 }
 
-static int qpnp_qg_remove(struct platform_device *pdev)
+static void qpnp_qg_remove(struct platform_device *pdev)
 {
 	struct qpnp_qg *chip = platform_get_drvdata(pdev);
 
@@ -5924,8 +5918,6 @@ static int qpnp_qg_remove(struct platform_device *pdev)
 	mutex_destroy(&chip->soc_lock);
 	if (chip->awake_votable)
 		destroy_votable(chip->awake_votable);
-
-	return 0;
 }
 
 static void qpnp_qg_shutdown(struct platform_device *pdev)

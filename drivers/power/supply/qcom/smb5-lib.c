@@ -1530,7 +1530,7 @@ static void smblib_uusb_removal(struct smb_charger *chg)
 	chg->uusb_apsd_rerun_done = false;
 	chg->chg_param.forced_main_fcc = 0;
 
-	del_timer_sync(&chg->apsd_timer);
+	timer_delete_sync(&chg->apsd_timer);
 	chg->apsd_ext_timeout = false;
 
 	/* write back the default FLOAT charger configuration */
@@ -4420,8 +4420,8 @@ int smblib_set_prop_voltage_wls_output(struct smb_charger *chg,
 	 */
 	if (!chg->dcin_icl_user_set && (val->intval > 0) &&
 			(val->intval < chg->last_wls_vout)) {
-		alarm_start_relative(&chg->dcin_aicl_alarm,
-				ms_to_ktime(DCIN_AICL_RERUN_DELAY_MS));
+		alarm_start_timer(&chg->dcin_aicl_alarm,
+				ms_to_ktime(DCIN_AICL_RERUN_DELAY_MS), true);
 	}
 
 	chg->last_wls_vout = val->intval;
@@ -6523,8 +6523,8 @@ static void smblib_eval_chg_termination(struct smb_charger *chg, u8 batt_status)
 		chg->cc_soc_ref = 0;
 		chg->last_cc_soc = 0;
 		chg->term_vbat_uv = 0;
-		alarm_start_relative(&chg->chg_termination_alarm,
-				ms_to_ktime(CHG_TERM_WA_ENTRY_DELAY_MS));
+		alarm_start_timer(&chg->chg_termination_alarm,
+				ms_to_ktime(CHG_TERM_WA_ENTRY_DELAY_MS), true);
 	} else if (pval.intval < 100) {
 		/*
 		 * Reset CC_SOC reference value for charge termination WA once
@@ -7525,8 +7525,8 @@ static int qc3p5_authenticate(struct smb_charger *chg)
 				HVDCP3p5_40W_CURRENT_UA);
 
 #ifdef CONFIG_SMB1398_CHARGER
-	alarm_start_relative(&chg->super_charger_alarm,
-				ms_to_ktime(SUPER_CHARGER_DELAY_MS));
+	alarm_start_timer(&chg->super_charger_alarm,
+				ms_to_ktime(SUPER_CHARGER_DELAY_MS), true);
 	schedule_work(&chg->super_charger_mode);
 	chg->super_charger_check_count = 0;
 #endif
@@ -8017,16 +8017,13 @@ irqreturn_t usb_source_change_irq_handler(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
-enum alarmtimer_restart smblib_lpd_recheck_timer(struct alarm *alarm,
-						ktime_t time)
+void smblib_lpd_recheck_timer(struct alarm *alarm, ktime_t time)
 {
 	struct smb_charger *chg = container_of(alarm, struct smb_charger,
 							lpd_recheck_timer);
 
 	if (queue_work(chg->wq, &chg->lpd_recheck_work))
 		pm_stay_awake(chg->dev);
-
-	return ALARMTIMER_NORESTART;
 }
 
 static void lpd_recheck_work(struct work_struct *work)
@@ -8158,8 +8155,8 @@ static bool smblib_src_lpd(struct smb_charger *chg)
 		chg->lpd_reason = LPD_MOISTURE_DETECTED;
 		chg->moisture_present =  true;
 		vote(chg->usb_icl_votable, LPD_VOTER, true, 0);
-		alarm_start_relative(&chg->lpd_recheck_timer,
-						ms_to_ktime(60000));
+		alarm_start_timer(&chg->lpd_recheck_timer,
+						ms_to_ktime(60000), true);
 		power_supply_changed(chg->usb_psy);
 	} else {
 		chg->lpd_reason = LPD_NONE;
@@ -8280,11 +8277,10 @@ static int smblib_force_dr_mode(struct smb_charger *chg, int mode)
 	return rc;
 }
 
-int smblib_typec_port_type_set(const struct typec_capability *cap,
+int smblib_typec_port_type_set(struct typec_port *port,
 					enum typec_port_type type)
 {
-	struct smb_charger *chg = container_of(cap,
-					struct smb_charger, typec_caps);
+	struct smb_charger *chg = typec_get_drvdata(port);
 	int rc = 0;
 
 	mutex_lock(&chg->typec_lock);
@@ -8579,7 +8575,7 @@ static void typec_src_removal(struct smb_charger *chg)
 
 	chg->typec_legacy = false;
 
-	del_timer_sync(&chg->apsd_timer);
+	timer_delete_sync(&chg->apsd_timer);
 	chg->apsd_ext_timeout = false;
 	chg->detect_low_power_qc3_charger = false;
 	chg->raise_vbus_to_detect = false;
@@ -8960,7 +8956,7 @@ static void dcin_aicl_work(struct work_struct *work)
 	dcin_aicl(chg);
 }
 
-static enum alarmtimer_restart dcin_aicl_alarm_cb(struct alarm *alarm,
+static void dcin_aicl_alarm_cb(struct alarm *alarm,
 							ktime_t now)
 {
 	struct smb_charger *chg = container_of(alarm, struct smb_charger,
@@ -8971,7 +8967,6 @@ static enum alarmtimer_restart dcin_aicl_alarm_cb(struct alarm *alarm,
 	pm_stay_awake(chg->dev);
 	schedule_work(&chg->dcin_aicl_work);
 
-	return ALARMTIMER_NORESTART;
 }
 
 static void dcin_icl_decrement(struct smb_charger *chg)
@@ -9706,8 +9701,8 @@ static void smblib_moisture_protection_work(struct work_struct *work)
 			stat == U_USB_FMB2_BIT || (usb_plugged_in &&
 			stat == U_USB_FLOAT1_BIT)) {
 		smblib_set_moisture_protection(chg, true);
-		alarm_start_relative(&chg->moisture_protection_alarm,
-			ms_to_ktime(MOISTURE_PROTECTION_CHECK_DELAY_MS));
+		alarm_start_timer(&chg->moisture_protection_alarm,
+			ms_to_ktime(MOISTURE_PROTECTION_CHECK_DELAY_MS), true);
 	} else {
 		smblib_set_moisture_protection(chg, false);
 		rc = alarm_cancel(&chg->moisture_protection_alarm);
@@ -9719,7 +9714,7 @@ out:
 	vote(chg->awake_votable, MOISTURE_VOTER, false, 0);
 }
 
-static enum alarmtimer_restart moisture_protection_alarm_cb(struct alarm *alarm,
+static void moisture_protection_alarm_cb(struct alarm *alarm,
 							ktime_t now)
 {
 	struct smb_charger *chg = container_of(alarm, struct smb_charger,
@@ -9732,7 +9727,6 @@ static enum alarmtimer_restart moisture_protection_alarm_cb(struct alarm *alarm,
 	pm_stay_awake(chg->dev);
 	schedule_work(&chg->moisture_protection_work);
 
-	return ALARMTIMER_NORESTART;
 }
 
 static void smblib_chg_termination_work(struct work_struct *work)
@@ -9870,12 +9864,12 @@ static void smblib_chg_termination_work(struct work_struct *work)
 	smblib_dbg(chg, PR_MISC, "Chg Term WA readings: cc_soc: %d, cc_soc_ref: %d, delay: %d vbat_now %d term_vbat %d\n",
 			pval.intval, chg->cc_soc_ref, delay, vbat_now_uv,
 			chg->term_vbat_uv);
-	alarm_start_relative(&chg->chg_termination_alarm, ms_to_ktime(delay));
+	alarm_start_timer(&chg->chg_termination_alarm, ms_to_ktime(delay), true);
 out:
 	vote(chg->awake_votable, CHG_TERMINATION_VOTER, false, 0);
 }
 
-static enum alarmtimer_restart chg_termination_alarm_cb(struct alarm *alarm,
+static void chg_termination_alarm_cb(struct alarm *alarm,
 								ktime_t now)
 {
 	struct smb_charger *chg = container_of(alarm, struct smb_charger,
@@ -9888,7 +9882,6 @@ static enum alarmtimer_restart chg_termination_alarm_cb(struct alarm *alarm,
 	pm_stay_awake(chg->dev);
 	schedule_work(&chg->chg_termination_work);
 
-	return ALARMTIMER_NORESTART;
 }
 
 static void apsd_timer_cb(struct timer_list *tm)
@@ -10149,7 +10142,7 @@ static void smblib_lpd_ra_open_work(struct work_struct *work)
 	}
 
 	/* recheck in 60 seconds */
-	alarm_start_relative(&chg->lpd_recheck_timer, ms_to_ktime(60000));
+	alarm_start_timer(&chg->lpd_recheck_timer, ms_to_ktime(60000), true);
 out:
 	mutex_unlock(&chg->moisture_detection_enable);
 	vote(chg->awake_votable, LPD_VOTER, false, 0);
@@ -10256,12 +10249,12 @@ static void smblib_super_charger_mode(struct work_struct *work)
 
 	pr_err("******smblib_super_charger_mode: super charger mode count = %d*********\n", chg->super_charger_check_count);
 	chg->super_charger_check_count++;
-	alarm_start_relative(&chg->super_charger_alarm,
-				ms_to_ktime(super_charger_time));
+	alarm_start_timer(&chg->super_charger_alarm,
+				ms_to_ktime(super_charger_time), true);
 	pm_relax(chg->dev);
 	//schedule_work(&chg->super_charger_mode);
 }
-enum alarmtimer_restart smblib_super_charger_mode_timer(struct alarm *alarm,
+void smblib_super_charger_mode_timer(struct alarm *alarm,
 			ktime_t time)
 {
 	struct smb_charger *chg = container_of(alarm, struct smb_charger,
@@ -10270,7 +10263,6 @@ enum alarmtimer_restart smblib_super_charger_mode_timer(struct alarm *alarm,
 	pm_stay_awake(chg->dev);
 	schedule_work(&chg->super_charger_mode);
 
-	return ALARMTIMER_NORESTART;
 }
 #endif
 static void smblib_cp_status_change_work(struct work_struct *work)
@@ -10682,7 +10674,7 @@ int smblib_deinit(struct smb_charger *chg)
 			alarm_cancel(&chg->chg_termination_alarm);
 			cancel_work_sync(&chg->chg_termination_work);
 		}
-		del_timer_sync(&chg->apsd_timer);
+		timer_delete_sync(&chg->apsd_timer);
 		cancel_work_sync(&chg->bms_update_work);
 		cancel_work_sync(&chg->jeita_update_work);
 		cancel_work_sync(&chg->pl_update_work);

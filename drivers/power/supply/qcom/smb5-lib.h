@@ -808,8 +808,8 @@ struct smb_charger {
 #ifdef CONFIG_BQ2597X_CHARGE_PUMP
 	/* used for bq charge pump solution */
 	struct usbpd		*pd;
-	bool			use_bq_pump;
 #endif
+	bool			use_bq_pump;
 
 	/* use qcom smb charger_pump */
 	bool			use_smb_pump;
@@ -1066,7 +1066,7 @@ int smblib_get_prop_pr_swap_in_progress(struct smb_charger *chg,
 				union power_supply_propval *val);
 int smblib_set_prop_pr_swap_in_progress(struct smb_charger *chg,
 				const union power_supply_propval *val);
-int smblib_typec_port_type_set(const struct typec_capability *cap,
+int smblib_typec_port_type_set(struct typec_port *port,
 					enum typec_port_type type);
 int smblib_get_prop_from_bms(struct smb_charger *chg,
 				enum power_supply_property psp,
@@ -1077,10 +1077,9 @@ int smblib_read_iio_channel(struct smb_charger *chg, struct iio_channel *chan,
 							int div, int *data);
 int smblib_configure_hvdcp_apsd(struct smb_charger *chg, bool enable);
 int smblib_icl_override(struct smb_charger *chg, enum icl_override_mode mode);
-enum alarmtimer_restart smblib_lpd_recheck_timer(struct alarm *alarm,
-				ktime_t time);
+void smblib_lpd_recheck_timer(struct alarm *alarm, ktime_t time);
 #ifdef CONFIG_SMB1398_CHARGER
-enum alarmtimer_restart smblib_super_charger_mode_timer(struct alarm *alarm,
+void smblib_super_charger_mode_timer(struct alarm *alarm,
 				ktime_t time);
 #endif
 int smblib_get_quick_charge_type(struct smb_charger *chg);

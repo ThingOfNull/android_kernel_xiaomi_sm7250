@@ -1409,7 +1409,7 @@ static int smb5_usb_set_prop(struct power_supply *psy,
 		chg->adapter_cc_mode = val->intval;
 		break;
 	case POWER_SUPPLY_PROP_APSD_RERUN:
-		del_timer_sync(&chg->apsd_timer);
+		timer_delete_sync(&chg->apsd_timer);
 		chg->apsd_ext_timeout = false;
 		smblib_rerun_apsd(chg);
                 break;
@@ -1487,7 +1487,7 @@ static int smb5_init_usb_psy(struct smb5 *chip)
 
 	chg->usb_psy_desc = usb_psy_desc;
 	usb_cfg.drv_data = chip;
-	usb_cfg.of_node = chg->dev->of_node;
+	usb_cfg.fwnode = dev_fwnode(chg->dev);
 	chg->usb_psy = devm_power_supply_register(chg->dev,
 						  &chg->usb_psy_desc,
 						  &usb_cfg);
@@ -1590,7 +1590,7 @@ static int smb5_init_usb_port_psy(struct smb5 *chip)
 	struct smb_charger *chg = &chip->chg;
 
 	usb_port_cfg.drv_data = chip;
-	usb_port_cfg.of_node = chg->dev->of_node;
+	usb_port_cfg.fwnode = dev_fwnode(chg->dev);
 	chg->usb_port_psy = devm_power_supply_register(chg->dev,
 						  &usb_port_psy_desc,
 						  &usb_port_cfg);
@@ -1846,7 +1846,7 @@ static int smb5_init_usb_main_psy(struct smb5 *chip)
 	struct smb_charger *chg = &chip->chg;
 
 	usb_main_cfg.drv_data = chip;
-	usb_main_cfg.of_node = chg->dev->of_node;
+	usb_main_cfg.fwnode = dev_fwnode(chg->dev);
 	chg->usb_main_psy = devm_power_supply_register(chg->dev,
 						  &usb_main_psy_desc,
 						  &usb_main_cfg);
@@ -1983,7 +1983,7 @@ static int smb5_init_dc_psy(struct smb5 *chip)
 	struct smb_charger *chg = &chip->chg;
 
 	dc_cfg.drv_data = chip;
-	dc_cfg.of_node = chg->dev->of_node;
+	dc_cfg.fwnode = dev_fwnode(chg->dev);
 	chg->dc_psy = devm_power_supply_register(chg->dev,
 						  &dc_psy_desc,
 						  &dc_cfg);
@@ -2415,7 +2415,7 @@ static int smb5_init_batt_psy(struct smb5 *chip)
 	int rc = 0;
 
 	batt_cfg.drv_data = chg;
-	batt_cfg.of_node = chg->dev->of_node;
+	batt_cfg.fwnode = dev_fwnode(chg->dev);
 	chg->batt_psy = devm_power_supply_register(chg->dev,
 					   &batt_psy_desc,
 					   &batt_cfg);
@@ -3886,10 +3886,7 @@ static void smb5_create_debugfs(struct smb5 *chip)
 		pr_err("Couldn't create force_dc_psy_update file rc=%ld\n",
 			(long)file);
 
-	file = debugfs_create_u32("debug_mask", 0600, chip->dfs_root,
-			&__debug_mask);
-	if (IS_ERR_OR_NULL(file))
-		pr_err("Couldn't create debug_mask file rc=%ld\n", (long)file);
+	debugfs_create_u32("debug_mask", 0600, chip->dfs_root, &__debug_mask);
 }
 
 #else
@@ -3944,6 +3941,10 @@ static int smb5_show_charger_status(struct smb5 *chip)
  * TYPEC CLASS REGISTRATION *
  **********************************/
 
+static const struct typec_operations smb5_typec_ops = {
+	.port_type_set = smblib_typec_port_type_set,
+};
+
 static int smb5_init_typec_class(struct smb5 *chip)
 {
 	struct smb_charger *chg = &chip->chg;
@@ -3955,11 +3956,12 @@ static int smb5_init_typec_class(struct smb5 *chip)
 	if (!chg->pd_not_supported)
 		return rc;
 
+	chg->typec_caps.driver_data = chg;
 	chg->typec_caps.type = TYPEC_PORT_DRP;
 	chg->typec_caps.data = TYPEC_PORT_DRD;
 	chg->typec_partner_desc.usb_pd = false;
 	chg->typec_partner_desc.accessory = TYPEC_ACCESSORY_NONE;
-	chg->typec_caps.port_type_set = smblib_typec_port_type_set;
+	chg->typec_caps.ops = &smb5_typec_ops;
 	chg->typec_caps.revision = 0x0130;
 
 	chg->typec_port = typec_register_port(chg->dev, &chg->typec_caps);
@@ -4213,7 +4215,7 @@ cleanup:
 	return rc;
 }
 
-static int smb5_remove(struct platform_device *pdev)
+static void smb5_remove(struct platform_device *pdev)
 {
 	struct smb5 *chip = platform_get_drvdata(pdev);
 	struct smb_charger *chg = &chip->chg;
@@ -4226,8 +4228,6 @@ static int smb5_remove(struct platform_device *pdev)
 	smblib_deinit(chg);
 	sysfs_remove_groups(&chg->dev->kobj, smb5_groups);
 	platform_set_drvdata(pdev, NULL);
-
-	return 0;
 }
 
 static void smb5_shutdown(struct platform_device *pdev)

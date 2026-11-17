@@ -623,8 +623,8 @@ static void scale_soc_work(struct work_struct *work)
 	update_msoc(chip);
 
 	if (is_scaling_required(chip)) {
-		alarm_start_relative(&chip->alarm_timer,
-				ms_to_ktime(chip->next_wakeup_ms));
+		alarm_start_timer(&chip->alarm_timer,
+				ms_to_ktime(chip->next_wakeup_ms), true);
 	} else {
 		scale_soc_stop(chip);
 		goto done_psy;
@@ -642,7 +642,7 @@ done:
 	mutex_unlock(&chip->soc_lock);
 }
 
-static enum alarmtimer_restart
+static void
 	qpnp_msoc_timer(struct alarm *alarm, ktime_t now)
 {
 	struct qpnp_qg *chip = container_of(alarm,
@@ -652,7 +652,6 @@ static enum alarmtimer_restart
 	pm_stay_awake(chip->dev);
 	schedule_work(&chip->scale_soc_work);
 
-	return ALARMTIMER_NORESTART;
 }
 
 int qg_scale_soc(struct qpnp_qg *chip, bool force_soc)
@@ -685,8 +684,8 @@ int qg_scale_soc(struct qpnp_qg *chip, bool force_soc)
 
 	if (is_scaling_required(chip)) {
 		get_next_update_time(chip);
-		alarm_start_relative(&chip->alarm_timer,
-					ms_to_ktime(chip->next_wakeup_ms));
+		alarm_start_timer(&chip->alarm_timer,
+					ms_to_ktime(chip->next_wakeup_ms), true);
 	} else {
 		scale_soc_stop(chip);
 		goto done_psy;

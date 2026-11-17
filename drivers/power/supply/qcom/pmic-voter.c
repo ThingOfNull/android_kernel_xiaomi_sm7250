@@ -705,7 +705,6 @@ static int votable_status_open(struct inode *inode, struct file *file)
 }
 
 static const struct file_operations votable_status_ops = {
-	.owner		= THIS_MODULE,
 	.open		= votable_status_open,
 	.read		= seq_read,
 	.llseek		= seq_lseek,
@@ -792,18 +791,8 @@ struct votable *create_votable(const char *name,
 		return ERR_PTR(-EEXIST);
 	}
 
-	votable->force_val_ent = debugfs_create_u32("force_val",
-					S_IFREG | 0644,
-					votable->root,
-					&(votable->force_val));
-
-	if (!votable->force_val_ent) {
-		pr_err("Couldn't create force_val dbg file for %s\n", name);
-		debugfs_remove_recursive(votable->root);
-		kfree(votable->name);
-		kfree(votable);
-		return ERR_PTR(-EEXIST);
-	}
+	debugfs_create_u32("force_val", S_IFREG | 0644, votable->root,
+			   &(votable->force_val));
 
 	votable->force_active_ent = debugfs_create_file("force_active",
 					S_IFREG | 0444,

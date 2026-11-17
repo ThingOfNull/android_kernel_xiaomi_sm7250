@@ -463,7 +463,7 @@ static void split_settled(struct pl_data *chip)
 	chip->pl_settled_ua = slave_ua;
 }
 
-static ssize_t version_show(const struct class *c, struct class_attribute *attr,
+static ssize_t version_show(const struct class *c, const struct class_attribute *attr,
 			char *buf)
 {
 	return snprintf(buf, PAGE_SIZE, "%d.%d\n",
@@ -474,7 +474,7 @@ static CLASS_ATTR_RO(version);
 /*************
  * SLAVE PCT *
  **************/
-static ssize_t slave_pct_show(const struct class *c, struct class_attribute *attr,
+static ssize_t slave_pct_show(const struct class *c, const struct class_attribute *attr,
 			char *ubuf)
 {
 	struct pl_data *chip = container_of(c, struct pl_data,
@@ -483,7 +483,7 @@ static ssize_t slave_pct_show(const struct class *c, struct class_attribute *att
 	return snprintf(ubuf, PAGE_SIZE, "%d\n", chip->slave_pct);
 }
 
-static ssize_t slave_pct_store(const struct class *c, struct class_attribute *attr,
+static ssize_t slave_pct_store(const struct class *c, const struct class_attribute *attr,
 			const char *ubuf, size_t count)
 {
 	struct pl_data *chip = container_of(c, struct pl_data, qcom_batt_class);
@@ -514,7 +514,7 @@ static struct class_attribute class_attr_slave_pct =
 /************************
  * RESTRICTED CHARGIGNG *
  ************************/
-static ssize_t restrict_chg_show(const struct class *c, struct class_attribute *attr,
+static ssize_t restrict_chg_show(const struct class *c, const struct class_attribute *attr,
 		char *ubuf)
 {
 	struct pl_data *chip = container_of(c, struct pl_data,
@@ -524,7 +524,7 @@ static ssize_t restrict_chg_show(const struct class *c, struct class_attribute *
 			chip->restricted_charging_enabled);
 }
 
-static ssize_t restrict_chg_store(const struct class *c, struct class_attribute *attr,
+static ssize_t restrict_chg_store(const struct class *c, const struct class_attribute *attr,
 			const char *ubuf, size_t count)
 {
 	struct pl_data *chip = container_of(c, struct pl_data,
@@ -552,7 +552,7 @@ no_change:
 }
 static CLASS_ATTR_RW(restrict_chg);
 
-static ssize_t restrict_cur_show(const struct class *c, struct class_attribute *attr,
+static ssize_t restrict_cur_show(const struct class *c, const struct class_attribute *attr,
 			char *ubuf)
 {
 	struct pl_data *chip = container_of(c, struct pl_data,
@@ -561,7 +561,7 @@ static ssize_t restrict_cur_show(const struct class *c, struct class_attribute *
 	return snprintf(ubuf, PAGE_SIZE, "%d\n", chip->restricted_current);
 }
 
-static ssize_t restrict_cur_store(const struct class *c, struct class_attribute *attr,
+static ssize_t restrict_cur_store(const struct class *c, const struct class_attribute *attr,
 			const char *ubuf, size_t count)
 {
 	struct pl_data *chip = container_of(c, struct pl_data,
@@ -585,7 +585,7 @@ static CLASS_ATTR_RW(restrict_cur);
  * FCC STEPPING IN PROGRESS *
  ****************************/
 static ssize_t fcc_stepping_in_progress_show(const struct class *c,
-				struct class_attribute *attr, char *ubuf)
+				const struct class_attribute *attr, char *ubuf)
 {
 	struct pl_data *chip = container_of(c, struct pl_data,
 			qcom_batt_class);
@@ -1969,8 +1969,6 @@ static void pl_config_init(struct pl_data *chip, int smb_version)
 
 static void qcom_batt_create_debugfs(struct pl_data *chip)
 {
-	struct dentry *entry;
-
 	chip->dfs_root = debugfs_create_dir("battery", NULL);
 	if (IS_ERR_OR_NULL(chip->dfs_root)) {
 		pr_err("Couldn't create battery debugfs rc=%ld\n",
@@ -1978,11 +1976,7 @@ static void qcom_batt_create_debugfs(struct pl_data *chip)
 		return;
 	}
 
-	entry = debugfs_create_u32("debug_mask", 0600, chip->dfs_root,
-			&debug_mask);
-	if (IS_ERR_OR_NULL(entry))
-		pr_err("Couldn't create force_dc_psy_update file rc=%ld\n",
-			(long)entry);
+	debugfs_create_u32("debug_mask", 0600, chip->dfs_root, &debug_mask);
 }
 
 #define DEFAULT_RESTRICTED_CURRENT_UA	1000000
@@ -2106,7 +2100,6 @@ int qcom_batt_init(struct charger_param *chg_param)
 	chip->pl_disable = true;
 	chip->cp_disabled = true;
 	chip->qcom_batt_class.name = "qcom-battery",
-	chip->qcom_batt_class.owner = THIS_MODULE,
 	chip->qcom_batt_class.class_groups = batt_class_groups;
 
 	rc = class_register(&chip->qcom_batt_class);

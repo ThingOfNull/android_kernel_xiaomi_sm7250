@@ -6,6 +6,7 @@
 #include <dt-bindings/spmi/spmi.h>
 
 #include "sm7250.dtsi"
+#include "sm7250-xiaomi-vangogh-charger.dtsi"
 
 / {
 	model = "Xiaomi Mi 10 Lite Zoom (Vangogh)";

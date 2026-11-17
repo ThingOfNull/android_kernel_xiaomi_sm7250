@@ -8,6 +8,10 @@
 #define __QG_CORE_H__
 
 #include <linux/kernel.h>
+#include <linux/interrupt.h>
+#include <linux/cdev.h>
+#include <linux/alarmtimer.h>
+#include <linux/power_supply.h>
 #include "fg-alg.h"
 #include "qg-defs.h"
 
@@ -105,7 +109,7 @@ struct batt_params {
 	int			batt_ma;
 	int			batt_mv;
 	int			batt_temp;
-	struct timespec		last_soc_change_time;
+	struct timespec64	last_soc_change_time;
 };
 
 struct qpnp_qg {
