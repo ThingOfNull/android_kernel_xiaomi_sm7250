@@ -2560,6 +2560,22 @@ static int dwc3_suspend_common(struct dwc3 *dwc, pm_message_t msg)
 
 	switch (dwc->current_dr_role) {
 	case DWC3_GCTL_PRTCAP_DEVICE:
+		/*
+		 * vangogh lifeline: never stop an attached UDC for system
+		 * suspend.  On sm7250 the QUSB2 PHY/gadget suspend sequence
+		 * fails ("request ... was not queued to ep0out", "HS-PHY not
+		 * in L2"); the aborted suspend leaves ep0 dead, the host can
+		 * no longer enumerate the phone and adb is gone until the
+		 * hardware watchdog resets it (observed 2026-11-18 at ~174 s
+		 * uptime).  Refusing the suspend keeps USB/adb alive; the
+		 * whole-system s2idle entry is aborted instead.
+		 */
+		if (!PMSG_IS_AUTO(msg) && dwc->gadget &&
+		    dwc->gadget->state != USB_STATE_NOTATTACHED) {
+			dev_dbg(dwc->dev, "refusing suspend: UDC attached (state %d)\n",
+				dwc->gadget->state);
+			return -EBUSY;
+		}
 		if (pm_runtime_suspended(dwc->dev))
 			break;
 		ret = dwc3_gadget_suspend(dwc);
