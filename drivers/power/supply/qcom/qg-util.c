@@ -390,13 +390,26 @@ int qg_get_battery_temp(struct qpnp_qg *chip, int *temp)
 		}
 	}
 
+	/*
+	 * The mainline ADC5 driver reports IIO_PROCESSED temperatures in
+	 * milli-degrees Celsius (38020), while this vendor QG driver and the
+	 * power_supply ABI use tenths of a degree (380 = 38.0C; the
+	 * battery_missing fallback above is 250 = 25.0C).  Without the
+	 * conversion the framework saw 3802C, BatteryService/thermal took
+	 * that as an over-temperature and ran
+	 * sys.powerctl='shutdown,thermal,battery' ~7s after qg probed; the
+	 * shutdown wedged in vold/apex unmount and needed the watchdog.
+	 */
+	*temp /= 100;
+
 	if (abs(chip->last_temp - *temp) > 50) {
 		rc = iio_read_channel_processed(chip->batt_therm_chan, temp);
-		pr_err("Read battery temp again temp=%d\n", *temp);
 		if (rc < 0) {
 			pr_err("Failed reading BAT_TEMP over ADC when re-read temp rc=%d\n", rc);
 			return rc;
 		}
+		*temp /= 100;
+		pr_err("Read battery temp again temp=%d\n", *temp);
 	}
 	chip->last_temp = *temp;
 	pr_debug("batt_temp = %d\n", *temp);
