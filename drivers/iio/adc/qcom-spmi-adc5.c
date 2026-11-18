@@ -544,6 +544,14 @@ static const struct adc5_channels adc5_chans_pmic[ADC5_MAX_CHANNEL] = {
 					SCALE_HW_CALIB_XOTHERM)
 	[ADC5_BAT_ID_100K_PU]	= ADC5_CHAN_TEMP("bat_id", 0,
 					SCALE_HW_CALIB_DEFAULT)
+	/*
+	 * PM7250B battery thermistor (0x4a).  Upstream only lists BAT_ID;
+	 * without this entry the channel is registered with an empty
+	 * iio_chan_spec (type/mask 0), iio_read_channel_processed() returns
+	 * -EINVAL, and qpnp-qg fails in qg_vbat_thresholds_config().
+	 */
+	[ADC5_BAT_THERM_100K_PU] = ADC5_CHAN_TEMP("bat_therm", 0,
+					SCALE_HW_CALIB_THERM_100K_PULLUP)
 	[ADC5_AMUX_THM1_100K_PU] = ADC5_CHAN_TEMP("amux_thm1_100k_pu", 0,
 					SCALE_HW_CALIB_THERM_100K_PULLUP)
 	[ADC5_AMUX_THM2_100K_PU] = ADC5_CHAN_TEMP("amux_thm2_100k_pu", 0,

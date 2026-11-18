@@ -200,6 +200,16 @@
 		#address-cells = <1>;
 		#size-cells = <0>;
 
+		/* PM8150 RTC (SID0): rtc0.  QG/QG-fifo and the SMB5 alarmtimer
+		 * (LPD recheck) both need an RTC class device; without this
+		 * node smb5_probe() returns -EPROBE_DEFER forever. */
+		rtc@6000 {
+			compatible = "qcom,pm8941-rtc";
+			reg = <0x6000>, <0x6100>;
+			reg-names = "rtc", "alarm";
+			interrupts = <0x0 0x61 0x1 IRQ_TYPE_NONE>;
+		};
+
 		pon: pon@800 {
 			compatible = "qcom,pm8998-pon";
 			reg = <0x0800>;
