@@ -26,6 +26,22 @@
 static int a620_ifpc = -1;
 module_param(a620_ifpc, int, 0600);
 
+/*
+ * Bring-up diagnostic: vangogh.waitfence=1 makes a6xx_set_pagetable() wait
+ * for the previous submit's fence write to land before switching pagetables,
+ * mirroring the a7xx CP_WAIT_TIMESTAMP semantics.  The A620 intermittently
+ * hangs its CP on a CACHE_FLUSH_TS event (turnip autotune fence) right after
+ * a pagetable switch; the event write never lands.  The suspected race is the
+ * switch overtaking in-flight event writes / UCHE traffic.
+ */
+static bool vg_waitfence;
+static int __init vg_waitfence_setup(char *str)
+{
+	vg_waitfence = true;
+	return 1;
+}
+__setup("vangogh.waitfence", vg_waitfence_setup);
+
 static u64 a6xx_gmu_get_timestamp(struct msm_gpu *gpu)
 {
 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
@@ -256,6 +272,25 @@ static void a6xx_set_pagetable(struct a6xx_gpu *a6xx_gpu,
 
 	if (msm_iommu_pagetable_params(to_msm_vm(vm)->mmu, &ttbr, &asid))
 		return;
+
+	if (vg_waitfence && adreno_gpu->info->family < ADRENO_7XX_GEN1) {
+		/*
+		 * a6xx equivalent of the a7xx CP_WAIT_TIMESTAMP below: wait
+		 * until the previous submit's CACHE_FLUSH_TS fence write has
+		 * landed before switching pagetables, so the switch cannot
+		 * overtake event writes/UCHE traffic still in flight.
+		 */
+		OUT_PKT7(ring, CP_WAIT_REG_MEM, 6);
+		OUT_RING(ring, CP_WAIT_REG_MEM_0_FUNCTION(WRITE_GE) |
+				CP_WAIT_REG_MEM_0_POLL(POLL_MEMORY));
+		OUT_RING(ring, CP_WAIT_REG_MEM_POLL_ADDR_LO(
+				lower_32_bits(rbmemptr(ring, fence))));
+		OUT_RING(ring, CP_WAIT_REG_MEM_POLL_ADDR_HI(
+				upper_32_bits(rbmemptr(ring, fence))));
+		OUT_RING(ring, CP_WAIT_REG_MEM_3_REF(submit->seqno - 1));
+		OUT_RING(ring, CP_WAIT_REG_MEM_4_MASK(0xffffffff));
+		OUT_RING(ring, CP_WAIT_REG_MEM_5_DELAY_LOOP_CYCLES(0));
+	}
 
 	if (adreno_gpu->info->family >= ADRENO_7XX_GEN1) {
 		/* Wait for previous submit to complete before continuing: */
