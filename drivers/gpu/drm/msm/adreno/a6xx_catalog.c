@@ -998,10 +998,16 @@ static const struct adreno_info a6xx_gpus[] = {
 		},
 		.gmem = SZ_512K,
 		.inactive_period = DRM_MSM_INACTIVE_PERIOD,
+		/*
+		 * Align with the upstream A620 v4 catalog: only cached-coherent
+		 * and HW APRIV.  PREEMPTION/IFPC came from the downstream port
+		 * and force the downstream 11-dword CP_ME_INIT with a reglist as
+		 * well as 4 rings; both were already disabled at runtime
+		 * (msm.enable_preemption=0, msm.a620_ifpc=0) while the CP still
+		 * got the downstream ME init.
+		 */
 		.quirks = ADRENO_QUIRK_HAS_CACHED_COHERENT |
-			  ADRENO_QUIRK_HAS_HW_APRIV |
-			  ADRENO_QUIRK_PREEMPTION |
-			  ADRENO_QUIRK_IFPC,
+			  ADRENO_QUIRK_HAS_HW_APRIV,
 		.funcs = &a6xx_gpu_funcs,
 		.zapfw = "a620_zap.mdt",
 		.a6xx = &(const struct a6xx_info) {
