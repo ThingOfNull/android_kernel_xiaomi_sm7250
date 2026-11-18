@@ -140,10 +140,25 @@ static bool has_devfreq(struct msm_gpu *gpu)
 	return !!df->devfreq;
 }
 
+/*
+ * vangogh bring-up diagnostic: vangogh.gpuperf=1 pins the GPU to its top
+ * OPP with the performance governor, to A/B whether a DCVS transition is
+ * involved in the silent CP stall on CACHE_FLUSH_TS.
+ */
+static bool vg_gpuperf;
+static int __init vg_gpuperf_setup(char *str)
+{
+	vg_gpuperf = true;
+	return 1;
+}
+__setup("vangogh.gpuperf", vg_gpuperf_setup);
+
 void msm_devfreq_init(struct msm_gpu *gpu)
 {
 	struct msm_gpu_devfreq *df = &gpu->devfreq;
 	struct msm_drm_private *priv = gpu->dev->dev_private;
+	const char *gov = vg_gpuperf ? DEVFREQ_GOV_PERFORMANCE :
+				       DEVFREQ_GOV_SIMPLE_ONDEMAND;
 	int ret;
 
 	/* We need target support to do devfreq */
@@ -181,8 +196,8 @@ void msm_devfreq_init(struct msm_gpu *gpu)
 	msm_devfreq_profile.max_state = 0;
 
 	df->devfreq = devm_devfreq_add_device(&gpu->pdev->dev,
-			&msm_devfreq_profile, DEVFREQ_GOV_SIMPLE_ONDEMAND,
-			&priv->gpu_devfreq_config);
+			&msm_devfreq_profile, gov,
+			vg_gpuperf ? NULL : &priv->gpu_devfreq_config);
 
 	if (IS_ERR(df->devfreq)) {
 		DRM_DEV_ERROR(&gpu->pdev->dev, "Couldn't initialize GPU devfreq\n");

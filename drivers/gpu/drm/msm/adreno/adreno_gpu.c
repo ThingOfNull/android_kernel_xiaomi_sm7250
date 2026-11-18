@@ -27,6 +27,21 @@ static u64 address_space_size = 0;
 MODULE_PARM_DESC(address_space_size, "Override for size of processes private GPU address space");
 module_param(address_space_size, ullong, 0600);
 
+/*
+ * vangogh bring-up diagnostic: vangogh.nogpupm=1 forbids GPU runtime suspend.
+ * The A620 CP hangs silently (CACHE_FLUSH_TS IB, no SMMU fault) shortly after
+ * boot in a timing-dependent way; one hypothesis is that the GMU/gfx3d-root
+ * runtime resume path leaves the CP/UCHE inconsistent, so this lets us A/B
+ * runtime PM without rebuilding.
+ */
+static bool vg_nogpupm;
+static int __init vg_nogpupm_setup(char *str)
+{
+	vg_nogpupm = true;
+	return 1;
+}
+__setup("vangogh.nogpupm", vg_nogpupm_setup);
+
 static bool zap_available = true;
 
 static int zap_shader_load_mdt(struct msm_gpu *gpu, const char *fwname,
@@ -1282,8 +1297,17 @@ int adreno_gpu_init(struct drm_device *drm, struct platform_device *pdev,
 		adreno_gpu->info->inactive_period);
 	pm_runtime_use_autosuspend(dev);
 
-	return msm_gpu_init(drm, pdev, &adreno_gpu->base, &funcs->base,
+	ret = msm_gpu_init(drm, pdev, &adreno_gpu->base, &funcs->base,
 			gpu_name, &adreno_gpu_config);
+	if (ret)
+		return ret;
+
+	if (vg_nogpupm) {
+		pm_runtime_get_noresume(dev);
+		dev_info(dev, "VANGOGH: GPU runtime PM forbidden (vangogh.nogpupm)\n");
+	}
+
+	return 0;
 }
 
 void adreno_gpu_cleanup(struct adreno_gpu *adreno_gpu)
