@@ -754,8 +754,15 @@ static int smb5_parse_dt_misc(struct smb5 *chip, struct device_node *node)
 				"qcom,support-conn-therm");
 
 	if (chg->support_conn_therm) {
+		/*
+		 * Vendor leaves this gpio deasserted (pinctrl vbus_disable_suspend
+		 * is output-low) and only drives it high when VBUS must be cut.
+		 * Requesting GPIOD_OUT_HIGH here cut USB VBUS at probe, which
+		 * made the whole USB device disappear on vangogh (v148 hang /
+		 * adc5 module test on device, 2026-11-18).
+		 */
 		chg->vbus_disable_gpiod = devm_gpiod_get_optional(chg->dev,
-						"vbus-disable", GPIOD_OUT_HIGH);
+						"vbus-disable", GPIOD_OUT_LOW);
 		if (IS_ERR(chg->vbus_disable_gpiod)) {
 			pr_err("failed to get vbus disable gpio\n");
 			chg->vbus_disable_gpiod = NULL;
