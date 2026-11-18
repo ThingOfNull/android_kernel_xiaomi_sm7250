@@ -1962,6 +1962,18 @@ static int do_execveat_common(int fd, struct filename *filename,
 			     current->comm, bprm->filename);
 	}
 
+	/*
+	 * Vangogh bring-up forensics: some userspace actor execs
+	 * /system/bin/reboot with "bootloader" and init attributes the
+	 * sys.powerctl property-set only to comm "reboot", losing the
+	 * caller.  Log the exec'ing task and its real parent so
+	 * kmsg/VLOG262 keeps the chain across the subsequent reboot.
+	 */
+	if (!strcmp(kbasename(bprm->filename), "reboot"))
+		pr_info("VGEXEC: file=%s pid=%d ppid=%d pcomm=%s ppid_comm=%s argc=%d\n",
+			bprm->filename, task_pid_nr(current), task_ppid_nr(current),
+			current->comm, current->real_parent->comm, bprm->argc);
+
 	return bprm_execve(bprm);
 }
 
