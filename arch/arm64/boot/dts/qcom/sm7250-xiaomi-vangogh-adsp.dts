@@ -1,0 +1,497 @@
+// SPDX-License-Identifier: BSD-3-Clause
+/dts-v1/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/spmi/spmi.h>
+
+#include "sm7250.dtsi"
+#include "sm7250-xiaomi-vangogh-charger.dtsi"
+
+/ {
+	model = "Xiaomi Mi 10 Lite Zoom (Vangogh)";
+	compatible = "xiaomi,vangogh", "qcom,sm7250", "qcom,lito-mtp", "qcom,lito", "qcom,mtp";
+	qcom,msm-id = <0x190 0x10000>;
+	qcom,board-id = <0x23 0>;
+	chassis-type = "handset";
+
+	aliases {
+		serial0 = &uart2;
+	};
+
+	chosen {
+		stdout-path = "serial0:115200n8";
+		bootargs = "earlycon=qcom_geni,0x888000 console=ttyMSM0,115200n8 panic=10 oops=panic vg.beacon=180";
+	};
+
+	reserved-memory {
+		/* Fixed display regions from the Vangogh 4.19 live FDT. */
+		framebuffer@a0000000 {
+			reg = <0 0xa0000000 0 0x2300000>;
+			no-map;
+		};
+
+		memory@a2300000 {
+			reg = <0 0xa2300000 0 0x100000>;
+			no-map;
+		};
+
+		memory@ac000000 {
+			reg = <0 0xac000000 0 0x1000000>;
+			no-map;
+		};
+
+		/*
+		 * pstore layout: two 128 KiB dmesg dump slots (record-size /
+		 * max_reason), 256 KiB console and 256 KiB pmsg.  The stock
+		 * 4.19 layout had record-size = 0, which makes dmesg-ramoops-*
+		 * impossible to create; keep the same 1 MiB region but give it
+		 * a real dump area.
+		 */
+		ramoops@b0000000 {
+			compatible = "ramoops";
+			reg = <0 0xb0000000 0 0x100000>;
+			record-size = <0x20000>;
+			console-size = <0x40000>;
+			pmsg-size = <0x40000>;
+			ftrace-size = <0>;
+			no-map;
+		};
+	};
+};
+
+&memory {
+	/* Exact intervals from logs/fdt-4.19-live.dtb on the test handset. */
+	reg = <0 0x80000000 0 0x3bb00000>,
+	      <0 0xc0000000 0 0xc0000000>,
+	      <1 0x80000000 1 0>;
+};
+
+&tlmm {
+	vangogh_uart2_default: vangogh-uart2-default-state {
+		pins = "gpio36", "gpio37";
+		function = "qup02";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	qup_i2c7_default: qup-i2c7-default-state {
+		pins = "gpio6", "gpio7";
+		function = "qup11";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/*
+	 * Bit-banged I2C for the touch: SE7's FIFO is fuse-disabled
+	 * (GENI_IF_DISABLE_RO) and the GPI/SMMU combination does not work with
+	 * the mainline QUPv3 stack on this SoC, so the same two pins are driven
+	 * as open-drain GPIOs by i2c-gpio.  The pins are muxed to GPIO by
+	 * gpiolib on request; no pinctrl state here (it conflicts with the
+	 * gpiod claim).
+	 */
+
+	/* FocalTech touch: INT on gpio5, RESET on gpio4 (vendor tp_active). */
+	tp_active: tp-active-state {
+		pins = "gpio4", "gpio5";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-pull-up;
+	};
+
+	tp_int_suspend: tp-int-suspend-state {
+		pins = "gpio5";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-pull-up;
+		input-enable;
+	};
+
+	tp_reset_suspend: tp-reset-suspend-state {
+		pins = "gpio4";
+		function = "gpio";
+		drive-strength = <16>;
+		bias-disable;
+	};
+};
+
+&gpi_dma1 {
+	/* Vendor lito sets qcom,gpi-ee-offset = <0x10000>; mainline picks the
+	 * EE offset from the compatible string (sm6350 -> 0x10000). */
+	compatible = "qcom,sm6350-gpi-dma", "qcom,sdm845-gpi-dma";
+	status = "okay";
+};
+
+/* ---- FocalTech FT8719 touch (vendor wiring from the live 4.19 FDT) ---- */
+&i2c7 {
+	/* Unused: the touch runs on the bit-banged bus below. */
+	status = "disabled";
+};
+
+/ {
+	i2c_touch: i2c-gpio {
+		compatible = "i2c-gpio";
+		/* GPIO_OPEN_DRAIN: the pins are configured drive-open-drain. */
+		sda-gpios = <&tlmm 6 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		scl-gpios = <&tlmm 7 (GPIO_ACTIVE_HIGH | GPIO_OPEN_DRAIN)>;
+		i2c-gpio,delay-us = <2>;
+		i2c-gpio,timeout-ms = <100>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		status = "okay";
+
+		touchscreen@38 {
+			compatible = "focaltech,focal";
+			reg = <0x38>;
+			interrupt-parent = <&tlmm>;
+			interrupts = <5 IRQ_TYPE_EDGE_FALLING>;
+			/* gpiod lookups append "-gpios"; the migrated FocalTech driver
+			 * requests these with devm_gpiod_get(dev, "focaltech,<name>"). */
+			focaltech,vdd-gpios = <&tlmm 8 0>;
+			focaltech,avdd-load = <300000>;
+			focaltech,reset-gpios = <&tlmm 4 1>;
+			focaltech,irq-gpios = <&tlmm 5 2>;
+			focaltech,max-touch-number = <10>;
+			focaltech,display-coords = <0 0 1080 2400>;
+			focaltech,reset-when-resume;
+			focaltech,lockdown-info-addr = <0x1e000>;
+			focaltech,open-min = <2700>;
+			pinctrl-names = "pmx_tp_active", "pmx_tp_suspend";
+			pinctrl-0 = <&tp_active>;
+			pinctrl-1 = <&tp_int_suspend &tp_reset_suspend>;
+		};
+	};
+};
+
+/* ---- Buttons (recovery navigation) ---- */
+/ {
+	gpio-keys {
+		compatible = "gpio-keys";
+		label = "gpio-keys";
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&key_vol_up_default>;
+
+		key-volume-up {
+			label = "Volume Up";
+			gpios = <&pm8150l_gpios 5 GPIO_ACTIVE_LOW>;
+			linux,code = <115>; /* KEY_VOLUMEUP */
+			debounce-interval = <15>;
+			wakeup-source;
+		};
+	};
+};
+
+&pm8150l_gpios {
+	key_vol_up_default: key-vol-up-state {
+		pins = "gpio5";
+		function = "normal";
+		bias-pull-up;
+		input-enable;
+		power-source = <0>;
+	};
+};
+
+/* Primary PM8150 PON: power key (KEY_POWER). */
+&spmi_bus {
+	pmic@0 {
+		compatible = "qcom,pm8150", "qcom,spmi-pmic";
+		reg = <0x0 SPMI_USID>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/* PM8150 RTC (SID0): rtc0.  QG/QG-fifo and the SMB5 alarmtimer
+		 * (LPD recheck) both need an RTC class device; without this
+		 * node smb5_probe() returns -EPROBE_DEFER forever. */
+		rtc@6000 {
+			compatible = "qcom,pm8941-rtc";
+			reg = <0x6000>, <0x6100>;
+			reg-names = "rtc", "alarm";
+			interrupts = <0x0 0x61 0x1 IRQ_TYPE_NONE>;
+		};
+
+		pon: pon@800 {
+			compatible = "qcom,pm8998-pon";
+			reg = <0x0800>;
+
+			pon_pwrkey: pwrkey {
+				compatible = "qcom,pm8941-pwrkey";
+				interrupts = <0x0 0x8 0x0 IRQ_TYPE_EDGE_BOTH>;
+				debounce = <15625>;
+				bias-pull-up;
+				linux,code = <116>; /* KEY_POWER */
+			};
+
+			/* Volume down is wired to the PMIC RESIN input (vendor pon_2). */
+			pon_resin: resin {
+				compatible = "qcom,pm8941-resin";
+				interrupts = <0x0 0x8 0x1 IRQ_TYPE_EDGE_BOTH>;
+				debounce = <15625>;
+				bias-pull-up;
+				linux,code = <114>; /* KEY_VOLUMEDOWN */
+			};
+		};
+	};
+};
+
+&uart2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&vangogh_uart2_default>;
+	status = "okay";
+};
+
+&watchdog {
+	timeout-sec = <300>;
+};
+
+/*
+ * USB 2.0 device mode, used as the bring-up serial console (CDC-ACM).
+ * Rails copied from the picasso board DTS: the snps-femto-v2 HS PHY driver
+ * requests vdda-pll/vdda33/vdda18 unconditionally.
+ */
+&apps_rsc {
+	pm8150_regulators: regulators-0 {
+		compatible = "qcom,pm8150-rpmh-regulators";
+		qcom,pmic-id = "a";
+		vreg_l2a_3p1: ldo2 {
+			regulator-name = "vreg_l2a_3p1";
+			regulator-min-microvolt = <0x2ee000>;
+			regulator-max-microvolt = <0x2ee000>;
+			regulator-initial-mode = <1>;
+		};
+		vreg_l5a_0p875: ldo5 {
+			regulator-name = "vreg_l5a_0p875";
+			regulator-min-microvolt = <0xd6d80>;
+			regulator-max-microvolt = <0xd6d80>;
+			regulator-initial-mode = <3>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <3>;
+		};
+		vreg_s4a_1p8: smps4 {
+			regulator-name = "vreg_s4a_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <3>;
+		};
+		vreg_l9a_1p2: ldo9 {
+			regulator-name = "vreg_l9a_1p2";
+			regulator-min-microvolt = <1200000>;
+			regulator-max-microvolt = <1200000>;
+			regulator-initial-mode = <3>;
+			regulator-allow-set-load;
+			regulator-allowed-modes = <3>;
+		};
+		vreg_l12a_1p8: ldo12 {
+			regulator-name = "vreg_l12a_1p8";
+			regulator-min-microvolt = <0x1b7740>;
+			regulator-max-microvolt = <0x1b7740>;
+			regulator-initial-mode = <1>;
+		};
+		/* J9 panel vdd: pm8150 l16, vendor supply entry asks for 3.0V
+		 * (hw range 2.6-3.3V). */
+		vreg_l16a_3p0: ldo16 {
+			regulator-name = "vreg_l16a_3p0";
+			regulator-min-microvolt = <3000000>;
+			regulator-max-microvolt = <3000000>;
+			regulator-initial-mode = <3>;
+		};
+	};
+};
+
+&usb_1 {
+	status = "okay";
+};
+
+/* Mainline dwc3 reads "dr_mode"; the vendor-style "dr-mode" in the SoC dtsi is
+ * ignored (USB_DR_MODE_UNKNOWN -> probe fails), so state it explicitly. */
+&usb_1_dwc3 {
+	/delete-property/ dr-mode;
+	dr_mode = "peripheral";
+};
+
+&qusb_1_phy {
+	vdda-pll-supply = <&vreg_l5a_0p875>;
+	vdda33-supply = <&vreg_l2a_3p1>;
+	vdda18-supply = <&vreg_l12a_1p8>;
+	status = "okay";
+};
+
+
+/* GPU bring-up (v33): gpucc/gpu_smmu/gpu/gmu are enabled together with the
+ * zap/GMU/SQE firmware packed into the initramfs. The display stack does not
+ * depend on the GPU yet; this is a probe-only experiment. */
+&gpucc {
+	status = "okay";
+};
+
+&gpu_smmu {
+	status = "okay";
+};
+
+&gpu {
+	status = "okay";
+};
+
+&gmu {
+	status = "okay";
+};
+
+&dispcc {
+	status = "okay";
+};
+
+&refgen {
+	status = "okay";
+};
+
+/* The shared DTSI refers to Picasso pin states even on disabled buses. */
+&i2c0 { /delete-property/ pinctrl-0; };
+&i2c1 { /delete-property/ pinctrl-0; };
+&i2c3 { /delete-property/ pinctrl-0; };
+&i2c6 { /delete-property/ pinctrl-0; };
+&i2c7 { /delete-property/ pinctrl-0; };
+&i2c8 { /delete-property/ pinctrl-0; status = "disabled"; };
+&i2c9 { /delete-property/ pinctrl-0; status = "disabled"; };
+&i2c10 { /delete-property/ pinctrl-0; };
+&i2c11 { /delete-property/ pinctrl-0; };
+
+&vamacro {
+	/delete-property/ vdd-micb-supply;
+	status = "disabled";
+};
+
+&rxmacro { status = "disabled"; };
+&txmacro { status = "disabled"; };
+&swr1 { status = "disabled"; };
+&swr2 { status = "disabled"; };
+&lpass_tlmm { status = "disabled"; };
+
+/* ---- Display (J9 panel, node data from the live 4.19 FDT) ---- */
+&mdss {
+	status = "okay";
+};
+
+&mdp {
+	status = "okay";
+};
+
+&dsi0 {
+	vdda-supply = <&vreg_l9a_1p2>;
+	status = "okay";
+
+	panel: panel@0 {
+		compatible = "mdss,j9-38-0a-0a-fhd-video";
+		reg = <0>;
+		/* Same reset convention as the picasso G7A driver: ACTIVE_LOW
+		 * GPIO with the generated 0/1/0 reset routine. */
+		reset-gpios = <&pm8150l_gpios 3 GPIO_ACTIVE_LOW>;
+		vddio-supply = <&vreg_l1c_1p8>;
+		vdd-supply = <&vreg_l16a_3p0>;
+		lab-supply = <&ab_vreg>;
+		ibb-supply = <&ibb_vreg>;
+
+		port {
+			panel_in_dsi0: endpoint {
+				remote-endpoint = <&dsi0_out>;
+			};
+		};
+	};
+};
+
+&dsi0_phy {
+	vdds-supply = <&vreg_l5a_0p875>;
+	status = "okay";
+};
+
+/* PM8150L AMOLED AB/IBB: the J9 panel's lab/ibb bias rails.  Both are
+ * qcom,swire-control (hardware sequenced), so the driver only registers
+ * them for consumer lookup. */
+&spmi_bus {
+	pmic@4 {
+		pm8150l_amoled: qcom,amoled {
+			compatible = "qcom,qpnp-amoled-regulator";
+			#address-cells = <1>;
+			#size-cells = <1>;
+
+			ab_vreg: ab@de00 {
+				reg = <0xde00 0x100>;
+				reg-names = "ab_base";
+				regulator-name = "ab";
+				regulator-min-microvolt = <4600000>;
+				regulator-max-microvolt = <6100000>;
+				qcom,swire-control;
+			};
+
+			ibb_vreg: ibb@dc00 {
+				reg = <0xdc00 0x100>;
+				reg-names = "ibb_base";
+				regulator-name = "ibb";
+				regulator-min-microvolt = <800000>;
+				regulator-max-microvolt = <5400000>;
+				qcom,swire-control;
+			};
+		};
+	};
+};
+
+/* ---- UFS (rails taken from the live 4.19 FDT) ---- */
+&apps_rsc {
+	pm8150a_regulators: regulators-1 {
+		/* The lito "c" PMIC is named pm8150a downstream; its RPMH
+		 * resources are ldoc1-11/smpc2,7,8.  Use the pm8150l table so
+		 * ldoc1 is modelled as pldo_lv (range 1.504-2.0V). */
+		compatible = "qcom,pm8150l-rpmh-regulators";
+		qcom,pmic-id = "c";
+		/* J9 panel vddio: ldoc1, vendor init 1.8V. */
+		vreg_l1c_1p8: ldo1 {
+			regulator-name = "vreg_l1c_1p8";
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
+			regulator-initial-mode = <3>;
+		};
+		vreg_l7c_2p7: ldo7 {
+			regulator-name = "vreg_l7c_2p7";
+			regulator-min-microvolt = <2703360>;
+			regulator-max-microvolt = <3302400>;
+			regulator-initial-mode = <2>;
+		};
+	};
+};
+
+/ {
+	vreg_ufs_hba: regulator-ufs-hba {
+		compatible = "regulator-fixed";
+		regulator-name = "ufs-hba";
+		regulator-min-microvolt = <1200000>;
+		regulator-max-microvolt = <1200000>;
+		regulator-always-on;
+	};
+};
+
+&ufshc {
+	vdd-hba-supply = <&vreg_ufs_hba>;
+	vcc-supply = <&vreg_l7c_2p7>;
+	vcc-max-microamp = <800000>;
+	vccq2-supply = <&vreg_s4a_1p8>;
+	vccq2-max-microamp = <800000>;
+	vddp-ref-clk-supply = <&vreg_l9a_1p2>;
+	status = "okay";
+};
+
+&ufs_mem_phy {
+	vdda-phy-supply = <&vreg_l5a_0p875>;
+	vdda-pll-supply = <&vreg_l9a_1p2>;
+	status = "okay";
+};
+
+/*
+ * ADSP bring-up test variant (audio/sensors/modem prerequisite).
+ * The vendor firmware lives flat under /vendor/firmware_mnt/image
+ * (adsp.mdt + adsp.b00..), while the upstream node asks for
+ * qcom/sm7250/adsp.mdt, so override the name.  Build/boot this DTB
+ * explicitly; the normal system DTB keeps adsp disabled.
+ */
+&adsp {
+	firmware-name = "adsp.mdt";
+	status = "okay";
+};
