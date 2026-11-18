@@ -666,18 +666,28 @@ struct msm_mmu *msm_iommu_pagetable_create(struct msm_mmu *parent, bool kernel_m
 	/*
 	 * sm7250: the GFX PRR register interface is unusable (writes to
 	 * GFX_PRR_CFG_LADDR/UADDR hang the interconnect), so provide the same
-	 * NULL-page semantics in software: map the zero page read-only at
-	 * IOVA 0.  The GPU's CP reads IOVA 0 for missing descriptors and
-	 * expects zeros; without this a turnip submission dies with
+	 * NULL-page semantics in software: map the zero page at IOVA 0.  The
+	 * GPU's CP reads IOVA 0 for missing descriptors and expects zeros;
+	 * without this a turnip submission dies with
 	 * "gpu fault ... iova=0x0 type=TRANSLATION source=CP".  The GPU VA
 	 * allocator starts at ADRENO_VM_START (4 GiB), so IOVA 0 is free.
+	 *
+	 * The mapping must also be writable.  The hardware PRR quietly drops
+	 * writes into its region, and the GPU does write to IOVA 0 in normal
+	 * operation (e.g. counter/event writes with a zero base).  A read-only
+	 * mapping turns the first such write into "iova=0x0 dir=WRITE
+	 * type=PERMISSION source=UCHE", which kills the context and wedges the
+	 * CP: the recovered devcoredump of the 2026-11-18 UI freeze shows
+	 * exactly that fault, after which every hangcheck recovery failed with
+	 * "cx gdsc didn't collapse".  Writes now land in the zero page instead
+	 * of faulting.
 	 */
 	if (!adreno_smmu->set_prr_bit) {
 		size_t mapped = 0;
 
 		ret = pagetable->pgtbl_ops->map_pages(pagetable->pgtbl_ops, 0,
 				page_to_phys(iommu->prr_page), PAGE_SIZE, 1,
-				IOMMU_READ, GFP_KERNEL, &mapped);
+				IOMMU_READ | IOMMU_WRITE, GFP_KERNEL, &mapped);
 		if (ret)
 			dev_err(parent->dev, "failed to map NULL page: %d\n",
 				ret);
