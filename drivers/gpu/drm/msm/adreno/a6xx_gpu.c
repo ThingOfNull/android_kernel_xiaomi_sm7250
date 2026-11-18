@@ -42,6 +42,45 @@ static int __init vg_waitfence_setup(char *str)
 }
 __setup("vangogh.waitfence", vg_waitfence_setup);
 
+/*
+ * Bring-up diagnostic: vangogh.waitidle=1 makes a6xx_set_pagetable() emit
+ * CP_WAIT_FOR_IDLE before the CP_SMMU_TABLE_UPDATE, mirroring the vendor
+ * 5.10 KGSL _adreno_iommu_set_pt_v2_a6xx() sequence.  Upstream a6xx has no
+ * pre-switch drain for non-a7xx GPUs; on the A620 an in-flight UCHE/AHB
+ * transaction from the old pagetable can wedge the CP when the switch lands
+ * (CP stuck with both AHB masters busy, no SMMU fault, no CP error bit).
+ */
+static bool vg_waitidle;
+static int __init vg_waitidle_setup(char *str)
+{
+	vg_waitidle = true;
+	return 1;
+}
+__setup("vangogh.waitidle", vg_waitidle_setup);
+
+/* Bring-up diagnostic: track real pagetable switches so a fault can be
+ * correlated with how recently (and how many) switches happened. */
+static unsigned int vg_nswitch;
+static unsigned long vg_last_switch_jiffies;
+static u32 vg_last_switch_seqno;
+static u32 vg_last_switch_ctx;
+static int vg_last_switch_ring = -1;
+
+/*
+ * Bring-up diagnostic: our A620 catalog carries PREEMPTION|IFPC quirks, so
+ * a6xx_cp_init() sends the downstream 11-dword CP_ME_INIT with the spinlock
+ * register-list address, while the upstream A620 support (v4) uses the
+ * standard 8-dword init.  vangogh.noreglist=1 selects the standard init to
+ * A/B whether the downstream ME init interacts with the CACHE_FLUSH_TS stall.
+ */
+static bool vg_noreglist;
+static int __init vg_noreglist_setup(char *str)
+{
+	vg_noreglist = true;
+	return 1;
+}
+__setup("vangogh.noreglist", vg_noreglist_setup);
+
 static u64 a6xx_gmu_get_timestamp(struct msm_gpu *gpu)
 {
 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
@@ -272,6 +311,22 @@ static void a6xx_set_pagetable(struct a6xx_gpu *a6xx_gpu,
 
 	if (msm_iommu_pagetable_params(to_msm_vm(vm)->mmu, &ttbr, &asid))
 		return;
+
+	vg_nswitch++;
+	vg_last_switch_jiffies = jiffies;
+	vg_last_switch_seqno = submit->seqno;
+	vg_last_switch_ctx = ctx->seqno;
+	vg_last_switch_ring = ring->id;
+
+	if (vg_waitidle) {
+		/*
+		 * Vendor KGSL drains the GPU before reprogramming the SMMU
+		 * context (CP_WAIT_FOR_IDLE), so no transaction issued under
+		 * the old pagetable can still be in flight when the switch
+		 * lands.  Upstream a6xx omits this for non-a7xx GPUs.
+		 */
+		OUT_PKT7(ring, CP_WAIT_FOR_IDLE, 0);
+	}
 
 	if (vg_waitfence && adreno_gpu->info->family < ADRENO_7XX_GEN1) {
 		/*
@@ -964,7 +1019,7 @@ static int a6xx_cp_init(struct msm_gpu *gpu)
 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
 	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
 	struct msm_ringbuffer *ring = gpu->rb[0];
-	bool reglist = adreno_is_a620(adreno_gpu) &&
+	bool reglist = !vg_noreglist && adreno_is_a620(adreno_gpu) &&
 		(adreno_gpu->info->quirks &
 		 (ADRENO_QUIRK_PREEMPTION | ADRENO_QUIRK_IFPC));
 
@@ -2103,6 +2158,13 @@ static void a6xx_fault_detect_irq(struct msm_gpu *gpu)
 			gpu_read(gpu, REG_A6XX_CP_HW_FAULT),
 			gpu_read(gpu, REG_A6XX_CP_STATUS_1),
 			gpu_read(gpu, REG_A6XX_CP_SQE_CNTL));
+		DRM_DEV_ERROR(&gpu->pdev->dev,
+			"VGSW: total=%u ago_ms=%ld last_seqno=%u last_ctx=%u last_ring=%d\n",
+			vg_nswitch,
+			vg_last_switch_jiffies ?
+				jiffies_to_msecs(jiffies - vg_last_switch_jiffies) : -1L,
+			vg_last_switch_seqno, vg_last_switch_ctx,
+			vg_last_switch_ring);
 		for (i = 0; i < 8; i++)
 			DRM_DEV_ERROR(&gpu->pdev->dev, "VGS: scratch%d=%08x\n",
 				i, gpu_read(gpu, REG_A6XX_CP_SCRATCH(i)));
