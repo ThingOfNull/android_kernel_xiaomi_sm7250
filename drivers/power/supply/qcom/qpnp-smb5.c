@@ -3795,6 +3795,7 @@ static int smb5_request_interrupts(struct smb5 *chip)
 	for_each_available_child_of_node(node, child) {
 		of_property_for_each_string(child, "interrupt-names",
 					    prop, name) {
+			pr_err("SMB5DBG: irq try %s\n", name);
 			rc = smb5_request_interrupt(chip, child, name);
 			if (rc < 0)
 				return rc;
@@ -4032,6 +4033,7 @@ static int smb5_probe(struct platform_device *pdev)
 		pr_err("Couldn't parse device tree rc=%d\n", rc);
 		return rc;
 	}
+	pr_err("SMB5DBG: 1 parse_dt done\n");
 
 #ifdef CONFIG_BQ2597X_CHARGE_PUMP
 	if (chg->use_bq_pump)
@@ -4055,12 +4057,14 @@ static int smb5_probe(struct platform_device *pdev)
 #endif
 
 	device_init_wakeup(chg->dev, true);
+	pr_err("SMB5DBG: 2 alarm/wakeup done\n");
 
 	rc = smblib_init(chg);
 	if (rc < 0) {
 		pr_err("Smblib_init failed rc=%d\n", rc);
 		return rc;
 	}
+	pr_err("SMB5DBG: 3 smblib_init done\n");
 
 	/* set driver data before resources request it */
 	platform_set_drvdata(pdev, chip);
@@ -4095,12 +4099,14 @@ static int smb5_probe(struct platform_device *pdev)
 			"failed to configure extcon capabilities\n");
 		goto cleanup;
 	}
+	pr_err("SMB5DBG: 4 extcon done\n");
 
 	rc = smb5_init_hw(chip);
 	if (rc < 0) {
 		pr_err("Couldn't initialize hardware rc=%d\n", rc);
 		goto cleanup;
 	}
+	pr_err("SMB5DBG: 5 init_hw done\n");
 
 	/*
 	 * VBUS regulator enablement/disablement for host mode is handled
@@ -4125,6 +4131,7 @@ static int smb5_probe(struct platform_device *pdev)
 			goto cleanup;
 		}
 	}
+	pr_err("SMB5DBG: 6 regulators done\n");
 
 	switch (chg->chg_param.smb_version) {
 	case PM8150B_SUBTYPE:
@@ -4139,36 +4146,42 @@ static int smb5_probe(struct platform_device *pdev)
 	default:
 		break;
 	}
+	pr_err("SMB5DBG: 7 dc psy done\n");
 
 	rc = smb5_init_usb_psy(chip);
 	if (rc < 0) {
 		pr_err("Couldn't initialize usb psy rc=%d\n", rc);
 		goto cleanup;
 	}
+	pr_err("SMB5DBG: 8 usb psy done\n");
 
 	rc = smb5_init_usb_main_psy(chip);
 	if (rc < 0) {
 		pr_err("Couldn't initialize usb main psy rc=%d\n", rc);
 		goto cleanup;
 	}
+	pr_err("SMB5DBG: 9 usb main psy done\n");
 
 	rc = smb5_init_usb_port_psy(chip);
 	if (rc < 0) {
 		pr_err("Couldn't initialize usb pc_port psy rc=%d\n", rc);
 		goto cleanup;
 	}
+	pr_err("SMB5DBG: 10 usb port psy done\n");
 
 	rc = smb5_init_batt_psy(chip);
 	if (rc < 0) {
 		pr_err("Couldn't initialize batt psy rc=%d\n", rc);
 		goto cleanup;
 	}
+	pr_err("SMB5DBG: 11 batt psy done\n");
 
 	rc = smb5_init_typec_class(chip);
 	if (rc < 0) {
 		pr_err("Couldn't initialize typec class rc=%d\n", rc);
 		goto cleanup;
 	}
+	pr_err("SMB5DBG: 12 typec done\n");
 
 	rc = smb5_determine_initial_status(chip);
 	if (rc < 0) {
@@ -4176,18 +4189,21 @@ static int smb5_probe(struct platform_device *pdev)
 			rc);
 		goto cleanup;
 	}
+	pr_err("SMB5DBG: 13 initial status done\n");
 
 	rc = smb5_request_interrupts(chip);
 	if (rc < 0) {
 		pr_err("Couldn't request interrupts rc=%d\n", rc);
 		goto cleanup;
 	}
+	pr_err("SMB5DBG: 14 interrupts done\n");
 
 	rc = smb5_post_init(chip);
 	if (rc < 0) {
 		pr_err("Failed in post init rc=%d\n", rc);
 		goto free_irq;
 	}
+	pr_err("SMB5DBG: 15 post_init done\n");
 
 	smb5_create_debugfs(chip);
 

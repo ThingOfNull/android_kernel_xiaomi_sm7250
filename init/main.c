@@ -2235,3 +2235,74 @@ subsys_initcall(vg_beacon_subsys);
 fs_initcall(vg_beacon_fs);
 device_initcall(vg_beacon_device);
 late_initcall(vg_beacon_late);
+
+/*
+ * Unconditional deadline reboot (vangogh.reboot=<secs>).
+ *
+ * The heartbeat dead-man only fires while userspace stops beating; on
+ * 2026-11-18 a wedged system kept adbd's transport up and the vendor
+ * vghb.sh apparently kept beating, so the beacon never fired and the
+ * device needed a manual power cycle.  For unattended bring-up work this
+ * option guarantees a reset N seconds after boot no matter what: one
+ * timer per online CPU calls the restart handlers directly (PS_HOLD),
+ * independent of workqueues and userspace.  The BCB is pre-armed at arm
+ * time so the reset lands in recovery (root adb).  Without the cmdline
+ * parameter nothing is armed.
+ */
+unsigned int vg_reboot_period;
+EXPORT_SYMBOL_GPL(vg_reboot_period);
+
+static int __init vg_reboot_setup(char *str)
+{
+	kstrtouint(str, 0, &vg_reboot_period);
+	return 0;
+}
+early_param("vangogh.reboot", vg_reboot_setup);
+
+static struct timer_list vg_reboot_timers[NR_CPUS];
+static struct delayed_work vg_reboot_bcb_dwork;
+
+static void vg_reboot_timer_fn(struct timer_list *t)
+{
+	if (atomic_xchg(&vg_beacon_fired, 1))
+		return;
+	pr_emerg("V73REBOOT: %us deadline reached on cpu %d, restarting\n",
+		 vg_reboot_period, raw_smp_processor_id());
+	do_kernel_restart(NULL);
+	pr_emerg("V73REBOOT: no restart handler\n");
+}
+
+static void vg_reboot_bcb_fn(struct work_struct *work)
+{
+	if (vg_bcb_prarmed)
+		return;
+	vg_bcb_recovery();
+}
+
+static int __init vg_reboot_arm(void)
+{
+	unsigned int cpu;
+
+	if (!vg_reboot_period)
+		return 0;
+
+	/*
+	 * Pre-arm the BCB here (sleepable context); the timer itself only
+	 * touches PS_HOLD so it stays safe in softirq context.
+	 */
+	vg_bcb_recovery();
+	if (!vg_bcb_prarmed) {
+		INIT_DELAYED_WORK(&vg_reboot_bcb_dwork, vg_reboot_bcb_fn);
+		schedule_delayed_work(&vg_reboot_bcb_dwork, 2 * HZ);
+	}
+
+	for_each_online_cpu(cpu) {
+		timer_setup(&vg_reboot_timers[cpu], vg_reboot_timer_fn, 0);
+		vg_reboot_timers[cpu].expires = jiffies + vg_reboot_period * HZ;
+		add_timer_on(&vg_reboot_timers[cpu], cpu);
+	}
+	pr_emerg("V73REBOOT: unconditional reset armed for %us on %u cpus\n",
+		 vg_reboot_period, num_online_cpus());
+	return 0;
+}
+late_initcall(vg_reboot_arm);
