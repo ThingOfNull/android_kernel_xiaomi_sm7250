@@ -20,6 +20,20 @@
 #include "msm_gpu_trace.h"
 #include "msm_mmu.h"
 
+/*
+ * vangogh: ASID programmed into CP_SMMU_TABLE_UPDATE.  Must match the
+ * stage-1 ASID the SMMU context bank was armed with (arm-smmu.c
+ * "vangogh.asidoff=").  Default 0 keeps mainline behaviour.
+ */
+static int vg_gpu_asid;
+static int __init vg_gpu_asid_setup(char *str)
+{
+	if (str)
+		vg_gpu_asid = simple_strtol(str, NULL, 0);
+	return 1;
+}
+__setup("vangogh.gpuasid=", vg_gpu_asid_setup);
+
 struct msm_iommu {
 	struct msm_mmu base;
 	struct iommu_domain *domain;
@@ -704,8 +718,13 @@ struct msm_mmu *msm_iommu_pagetable_create(struct msm_mmu *parent, bool kernel_m
 	 * to optimize TLB invalidation.  But iommu_flush_iotlb_all() will
 	 * end up flushing the ASID used for TTBR1 pagetables, which is not
 	 * what we want.  So for now just use the same ASID as TTBR1.
+	 *
+	 * vangogh: vendor 4.19 arms the GPU SMMU with ASID cbndx+1, so the
+	 * CP must program the same value here.  Must match
+	 * vangogh.asidoff=<n> in arm-smmu.c; use vangogh.gpuasid=<n>
+	 * (default 0 = mainline).
 	 */
-	pagetable->asid = 0;
+	pagetable->asid = vg_gpu_asid;
 
 	return &pagetable->base;
 }

@@ -672,6 +672,21 @@ static int arm_smmu_alloc_context_bank(struct arm_smmu_domain *smmu_domain,
 	return __arm_smmu_alloc_bitmap(smmu->context_map, start, smmu->num_context_banks);
 }
 
+/*
+ * vangogh: Qualcomm's 4.19 arm-smmu allocates stage-1 ASIDs as "cbndx + 1"
+ * (arm_smmu_alloc_asid), i.e. it never hands out ASID 0, while mainline uses
+ * cbndx.  The GPU CP programs the same ASID into TTBR0 from msm_iommu.c;
+ * keep both sides in sync via vangogh.asidoff=<n> (default 0 = mainline).
+ */
+static int vg_asid_offset;
+static int __init vg_asid_offset_setup(char *str)
+{
+	if (str)
+		vg_asid_offset = simple_strtol(str, NULL, 0);
+	return 1;
+}
+__setup("vangogh.asidoff=", vg_asid_offset_setup);
+
 static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 					struct arm_smmu_device *smmu,
 					struct device *dev)
@@ -802,7 +817,7 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	if (smmu_domain->stage == ARM_SMMU_DOMAIN_S2)
 		cfg->vmid = cfg->cbndx + 1;
 	else
-		cfg->asid = cfg->cbndx;
+		cfg->asid = cfg->cbndx + vg_asid_offset;
 
 	pgtbl_cfg = (struct io_pgtable_cfg) {
 		.pgsize_bitmap	= smmu->pgsize_bitmap,
