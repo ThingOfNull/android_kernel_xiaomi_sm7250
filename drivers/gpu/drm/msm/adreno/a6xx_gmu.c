@@ -948,6 +948,14 @@ static void a6xx_gmu_rpmh_init(struct a6xx_gmu *gmu)
 	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS1_CMD0_ADDR + 8, pdc_address_offset);
 	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS1_CMD0_DATA + 8, 0x0);
 
+	/* Bring-up diagnostic: dump the cmd-db addresses vs the TCS3 hardcoded
+	 * ones so we can verify whether TCS3 actually programs the same
+	 * mx.lvl/cx.lvl registers. */
+	if (lito_a620)
+		dev_info(gmu->dev, "VAPDC: mx.lvl=%#x cx.lvl=%#x vrm.soc=%#x (TCS3 hardcodes 0x30010/0x30000)\n",
+			 cmd_db_read_addr("mx.lvl"), cmd_db_read_addr("cx.lvl"),
+			 cmd_db_read_addr("vrm.soc"));
+
 	/* 下游 lito 独有（adreno_is_a620 分支）：TCS1/TCS3 第 4 条命令写
 	 * vrm.soc+4（RPMh Voltage Regulator Manager 握手）。lito 的 GX 轨
 	 * 由 GDSC 硬件管理切换，VRM 不进对应模式时 rail 软件投票可上电
@@ -967,12 +975,24 @@ static void a6xx_gmu_rpmh_init(struct a6xx_gmu *gmu)
 	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD_ENABLE_BANK, 7);
 	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD_WAIT_FOR_CMPL_BANK, 0);
 	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CONTROL, 0);
-	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_MSGID, 0x10108);
-	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_ADDR, 0x30010);
-	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_DATA, 2);
+	/*
+	 * The TCS3 (power-down) bank must target the same cmd-db resources as
+	 * TCS1; upstream A620 v4 replaced these hardcoded lito offsets with
+	 * the cmd-db lookups for exactly the same reason.
+	 */
+	{
+		u32 mx_addr = lito_a620 ?
+			(cmd_db_read_addr("mx.lvl") ?: 0x30010) : 0x30010;
+		u32 cx_addr = lito_a620 ?
+			(cmd_db_read_addr("cx.lvl") ?: 0x30000) : 0x30000;
 
-	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_MSGID + 4, 0x10108);
-	pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_ADDR + 4, 0x30000);
+		pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_MSGID, 0x10108);
+		pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_ADDR, mx_addr);
+		pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_DATA, 2);
+
+		pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_MSGID + 4, 0x10108);
+		pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_ADDR + 4, cx_addr);
+	}
 	if (adreno_is_a618(adreno_gpu) || adreno_is_a619(adreno_gpu) ||
 			adreno_is_a650_family(adreno_gpu))
 		pdc_write(pdcptr, REG_A6XX_PDC_GPU_TCS3_CMD0_DATA + 4, 0x2);
