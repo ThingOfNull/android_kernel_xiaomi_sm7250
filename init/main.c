@@ -1738,7 +1738,6 @@ static struct timer_list vg_beacon_timers[NR_CPUS];
 /* dead-man heartbeat (vangogh.hb): see vg_heartbeat_write() /
  * vg_hb_monitor_fn() further down. */
 static unsigned int vg_hb_timeout;
-static bool vg_hb_boot_seen;
 static unsigned long vg_hb_last_jiffies;
 static struct delayed_work vg_hb_monitor_dwork;
 
@@ -1860,7 +1859,6 @@ static ssize_t vg_beacon_write(struct file *file, const char __user *ubuf,
 		 * system_server death still resets the device into recovery.
 		 */
 		if (vg_hb_timeout) {
-			vg_hb_boot_seen = true;
 			pr_info("V73BEACON: boot signal seen; dead-man monitor continues\n");
 			return count;
 		}
@@ -1946,41 +1944,17 @@ static const struct proc_ops vg_heartbeat_ops = {
 };
 
 /*
- * Dead-man monitor.  The stock vendor vghb.sh only writes 0 to
- * /proc/vg_beacon once boot is complete and then exits; nothing feeds
- * /proc/vg_heartbeat.  To keep a real runtime watchdog without touching
- * vendor, treat that boot signal (or an explicit heartbeat) as liveness of
- * userspace and keep pushing the per-CPU beacon timers forward while the
- * system looks healthy: system_server must exist, or a heartbeat must have
- * been written within the last vangogh.hb seconds.  If neither holds the
- * timers are left to expire, and the beacon resets the device into
- * recovery (root adb) like a boot stall would.
+ * Dead-man monitor.  Liveness is the explicit /proc/vg_heartbeat beat: the
+ * installed vendor vghb.sh writes it every 5s while getprop works and
+ * system_server is alive, and writes 0 to /proc/vg_beacon when boot is
+ * complete (that write no longer disarms the beacon in vangogh.hb mode).
+ * While a beat has been seen within the last vangogh.hb seconds the monitor
+ * keeps pushing the per-CPU beacon timers forward; otherwise the timers are
+ * left to expire and the beacon resets the device into recovery (root adb)
+ * like a boot stall would.  A wedged system stops the beats (getprop/pidof
+ * block) even though the system_server task still exists, so this watchdog
+ * also covers userspace hangs, not just boot stalls.
  */
-static bool vg_hb_system_server_alive(void)
-{
-	struct task_struct *p;
-	bool alive = false;
-
-	rcu_read_lock();
-	for_each_process(p) {
-		if (p->flags & PF_EXITING)
-			continue;
-		if (!strcmp(p->comm, "system_server")) {
-			alive = true;
-			break;
-		}
-	}
-	rcu_read_unlock();
-	return alive;
-}
-
-/*
- * If the vendor build does not ship vghb.sh the boot signal never arrives.
- * Treat a long-lived system_server as proof that userspace is healthy so
- * such systems do not reset every beacon deadline.
- */
-static unsigned long vg_hb_start_jiffies;
-
 static void vg_hb_kick(void)
 {
 	unsigned int cpu;
@@ -1996,13 +1970,17 @@ static void vg_hb_kick(void)
 static void vg_hb_monitor_fn(struct work_struct *work)
 {
 	bool healthy;
-	bool overdue = time_after(jiffies, vg_hb_start_jiffies + 90 * HZ);
 
+	/*
+	 * Liveness is the explicit /proc/vg_heartbeat beat only.  The vendor
+	 * vghb.sh writes it every 5s while getprop works and system_server is
+	 * alive, and init restarts the script if it dies.  Do NOT treat "a
+	 * task named system_server exists" as healthy: a wedged system keeps
+	 * the task around while adbd/shells hang, and that made the beacon
+	 * keep a dead system alive (2026-11-18 adc5 experiment).
+	 */
 	healthy = vg_hb_last_jiffies &&
 		  time_before(jiffies, vg_hb_last_jiffies + vg_hb_timeout * HZ);
-	if (!healthy && (vg_hb_boot_seen || overdue) &&
-	    vg_hb_system_server_alive())
-		healthy = true;
 
 	if (healthy && !vg_beacon_disarmed && !atomic_read(&vg_beacon_fired)) {
 		vg_hb_kick();
@@ -2021,7 +1999,6 @@ static int __init vg_beacon_proc_init(void)
 	proc_create("vg_beacon", 0222, NULL, &vg_beacon_ops);
 	proc_create("vg_heartbeat", 0222, NULL, &vg_heartbeat_ops);
 	if (vg_hb_timeout && vg_beacon_base) {
-		vg_hb_start_jiffies = jiffies;
 		INIT_DELAYED_WORK(&vg_hb_monitor_dwork, vg_hb_monitor_fn);
 		schedule_delayed_work(&vg_hb_monitor_dwork, 5 * HZ);
 		pr_info("V73BEACON: dead-man monitor started (hb=%us)\n",
