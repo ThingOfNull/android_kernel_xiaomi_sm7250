@@ -58,6 +58,22 @@ static int __init vg_waitidle_setup(char *str)
 }
 __setup("vangogh.waitidle", vg_waitidle_setup);
 
+/*
+ * Bring-up diagnostic: vangogh.vendorseq makes a6xx_set_pagetable() emit the
+ * full vendor KGSL ordering around CP_SMMU_TABLE_UPDATE: wait-for-me +
+ * wait-for-idle before, and wait-for-me + wait-for-idle + CP_SET_DRAW_STATE
+ * invalidate right after the TTBR0 write.  The A620 wedges its CP on a
+ * CACHE_FLUSH_TS write shortly after a pagetable switch; vendor drains at
+ * both edges of the switch, upstream drains at neither.
+ */
+static bool vg_vendorseq;
+static int __init vg_vendorseq_setup(char *str)
+{
+	vg_vendorseq = true;
+	return 1;
+}
+__setup("vangogh.vendorseq", vg_vendorseq_setup);
+
 /* Bring-up diagnostic: track real pagetable switches so a fault can be
  * correlated with how recently (and how many) switches happened. */
 static unsigned int vg_nswitch;
@@ -376,6 +392,12 @@ static void a6xx_set_pagetable(struct a6xx_gpu *a6xx_gpu,
 		OUT_RING(ring, CP_THREAD_CONTROL_0_SYNC_THREADS | CP_SET_THREAD_BR);
 	}
 
+	if (vg_vendorseq) {
+		/* Vendor drains before touching the SMMU context too. */
+		OUT_PKT7(ring, CP_WAIT_FOR_IDLE, 0);
+		OUT_PKT7(ring, CP_WAIT_FOR_ME, 0);
+	}
+
 	if (!sysprof) {
 		if (!(adreno_is_a7xx(adreno_gpu) || adreno_is_a8xx(adreno_gpu))) {
 			/* Turn off protected mode to write to special registers */
@@ -414,6 +436,22 @@ static void a6xx_set_pagetable(struct a6xx_gpu *a6xx_gpu,
 	OUT_RING(ring, lower_32_bits(ttbr));
 	OUT_RING(ring, upper_32_bits(ttbr));
 	OUT_RING(ring, ctx->seqno);
+
+	/*
+	 * vangogh: vendor KGSL drains the CP again right after the table
+	 * update and before anything else runs under the new pagetable
+	 * (_adreno_iommu_set_pt_v2_a6xx: cp_wait_for_me + wait-for-idle +
+	 * CP_SET_DRAW_STATE invalidate).  Upstream only waits for the
+	 * perfctr SRAM init later.
+	 */
+	if (vg_vendorseq) {
+		OUT_PKT7(ring, CP_WAIT_FOR_ME, 0);
+		OUT_PKT7(ring, CP_WAIT_FOR_IDLE, 0);
+		OUT_PKT7(ring, CP_SET_DRAW_STATE, 3);
+		OUT_RING(ring, 0x40000);
+		OUT_RING(ring, 0);
+		OUT_RING(ring, 0);
+	}
 
 	/*
 	 * Sync both threads after switching pagetables and enable BR only
