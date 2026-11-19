@@ -7,7 +7,9 @@
 
 #include <linux/console.h>
 #include <linux/fb.h>
+#include <linux/kstrtox.h>
 #include <linux/major.h>
+#include <linux/sysfs.h>
 
 #include "fb_internal.h"
 #include "fbcon.h"
@@ -489,6 +491,56 @@ static struct attribute *fb_device_attrs[] = {
 
 ATTRIBUTE_GROUPS(fb_device);
 
+/*
+ * Bring-up (2026-11-20): the Lineage livedisplay HAL (SunlightEnhancement)
+ * probes /sys/class/graphics/fb0/hbm and fb0/sre with access(R_OK|W_OK) and
+ * LOG(FATAL)s when neither exists. system_server then waits forever on
+ * vendor.lineage.livedisplay.ISunlightEnhancement/default and never reaches
+ * boot_completed (watchdogd reboots at ~130 s). The panel driver in this tree
+ * has no true HBM/SRE command support yet (see TECH_DEBT), so the attributes
+ * track state only; they exist so the HAL can register and LiveDisplay can
+ * report the feature as unsupported. 0666 because the HAL runs as system.
+ */
+static bool fb_hbm_state;
+static ssize_t hbm_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", fb_hbm_state ? 1 : 0);
+}
+
+static ssize_t hbm_store(struct device *dev, struct device_attribute *attr,
+			 const char *buf, size_t count)
+{
+	bool val;
+	int ret = kstrtobool(buf, &val);
+
+	if (ret)
+		return ret;
+
+	fb_hbm_state = val;
+	return count;
+}
+static DEVICE_ATTR(hbm, 0644, hbm_show, hbm_store);
+
+static bool fb_sre_state;
+static ssize_t sre_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", fb_sre_state ? 1 : 0);
+}
+
+static ssize_t sre_store(struct device *dev, struct device_attribute *attr,
+			 const char *buf, size_t count)
+{
+	bool val;
+	int ret = kstrtobool(buf, &val);
+
+	if (ret)
+		return ret;
+
+	fb_sre_state = val;
+	return count;
+}
+static DEVICE_ATTR(sre, 0644, sre_show, sre_store);
+
 int fb_device_create(struct fb_info *fb_info)
 {
 	int node = fb_info->node;
@@ -502,6 +554,9 @@ int fb_device_create(struct fb_info *fb_info)
 		ret = PTR_ERR(fb_info->dev);
 		pr_warn("Unable to create device for framebuffer %d; error %d\n", node, ret);
 		fb_info->dev = NULL;
+	} else {
+		device_create_file(fb_info->dev, &dev_attr_hbm);
+		device_create_file(fb_info->dev, &dev_attr_sre);
 	}
 
 	return 0;
