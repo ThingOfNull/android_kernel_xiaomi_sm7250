@@ -817,7 +817,14 @@ static int arm_smmu_init_domain_context(struct arm_smmu_domain *smmu_domain,
 	if (smmu_domain->stage == ARM_SMMU_DOMAIN_S2)
 		cfg->vmid = cfg->cbndx + 1;
 	else
-		cfg->asid = cfg->cbndx + vg_asid_offset;
+		/*
+		 * The GPU is pinned to context bank 0 by
+		 * qcom_adreno_smmu_alloc_context_bank(); only bump that one
+		 * so the rest of the SMMUs keep mainline ASIDs (v176 with
+		 * a global +1 failed to boot).
+		 */
+		cfg->asid = cfg->cbndx +
+			((vg_asid_offset && cfg->cbndx == 0) ? 1 : 0);
 
 	pgtbl_cfg = (struct io_pgtable_cfg) {
 		.pgsize_bitmap	= smmu->pgsize_bitmap,
