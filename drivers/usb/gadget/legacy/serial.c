@@ -102,17 +102,20 @@ static bool enable = true;
 
 /*
  * Vangogh bring-up: leave the dwc3 UDC free for a configfs gadget (adbd).
- * The recovery userspace binds ffs.adb via configfs; a built-in g_serial
- * binds the UDC at probe time and blocks that, so allow opting out.
+ * The Android userspace binds ffs.adb via configfs; a built-in g_serial that
+ * binds the UDC at probe time blocks that.  The bootloader does not always
+ * pass the boot image's DTB bootargs to the kernel, so the old "opt out via
+ * cmdline" default (bind unless vg.nogserial) could silently steal the UDC
+ * and take the adb lifeline down.  Bind only on an explicit vg.serial=1.
  */
-static bool vg_nogserial;
+static bool vg_serial_optin;
 
-static int __init vg_nogserial_setup(char *str)
+static int __init vg_serial_setup(char *str)
 {
-	vg_nogserial = true;
+	vg_serial_optin = true;
 	return 1;
 }
-__setup("vg.nogserial", vg_nogserial_setup);
+__setup("vg.serial", vg_serial_setup);
 
 static int switch_gserial_enable(bool do_enable);
 
@@ -324,7 +327,7 @@ static int __init gserial_init(void)
 	}
 	strings_dev[STRING_DESCRIPTION_IDX].s = serial_config_driver.label;
 
-	if (!enable || vg_nogserial)
+	if (!enable || !vg_serial_optin)
 		return 0;
 
 	return usb_composite_probe(&gserial_driver);
