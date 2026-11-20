@@ -483,3 +483,9 @@
 	vdda-pll-supply = <&vreg_l9a_1p2>;
 	status = "okay";
 };
+
+/* Modem (MPSS) via PAS.  Firmware is the vendor PIL split image in
+ * /vendor/firmware_mnt/image (firmware_class.path), see sm7250.dtsi. */
+&mpss {
+	status = "okay";
+};
