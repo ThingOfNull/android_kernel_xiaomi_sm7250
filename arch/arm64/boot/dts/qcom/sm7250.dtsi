@@ -394,6 +394,23 @@
 			reg = <0 0x9f400000 0 0xc00000>;
 			no-map;
 		};
+		/*
+		 * Modem remote filesystem shared memory (EFS via rmtfs).  Size,
+		 * client-id and guard pages from the 4.19 vangogh DT
+		 * (qcom,rmtfs_sharedmem: 0x280000, client 1, guard-memory);
+		 * dynamic placement and vmid 15 (MSS_MSA) as in the hardware-
+		 * tested sm7250 Pixel 5a (barbet) DT.
+		 */
+		rmtfs_mem: rmtfs {
+			compatible = "qcom,rmtfs-mem";
+			size = <0 0x280000>;
+			alloc-ranges = <0 0xa4000000 0 0x10000000>;
+			alignment = <0 0x400000>;
+			no-map;
+			qcom,client-id = <1>;
+			qcom,use-guard-pages;
+			qcom,vmid = <15>;
+		};
 		pil_gpu_mem: pil-gpu-mem@8bc15400 {
 			reg = <0 0x8bc15400 0 0x2000>;
 			no-map;
