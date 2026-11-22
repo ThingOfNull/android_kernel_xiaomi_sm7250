@@ -308,7 +308,7 @@ msm_gem_vma_map(struct drm_gpuva *vma, int prot, struct sg_table *sgt)
 	if (msm_vma->mapped) {
 		/* VGDBG: temporary map diagnostics, remove before final */
 		if (vma->va.range >= SZ_512K)
-			pr_err("VGMAP: already iova=%#llx range=%#llx\n",
+			pr_debug("VGMAP: already iova=%#llx range=%#llx\n",
 			       vma->va.addr, vma->va.range);
 		return 0;
 	}
@@ -344,7 +344,7 @@ msm_gem_vma_map(struct drm_gpuva *vma, int prot, struct sg_table *sgt)
 		u32 dlen0 = (sgt && sgt->sgl) ? sg_dma_len(sgt->sgl) : 0;
 		u32 nents = sgt ? sgt->nents : 0;
 
-		pr_err("VGMAP: iova=%#llx range=%#llx off=%#llx nents=%u len0=%u dlen0=%u dma0=%#llx ret=%d\n",
+		pr_debug("VGMAP: iova=%#llx range=%#llx off=%#llx nents=%u len0=%u dlen0=%u dma0=%#llx ret=%d\n",
 		       vma->va.addr, vma->va.range, vma->gem.offset, nents,
 		       len0, dlen0, dma0, ret);
 	}
