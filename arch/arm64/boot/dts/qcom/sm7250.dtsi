@@ -404,14 +404,11 @@
 		 */
 		rmtfs_mem: rmtfs {
 			compatible = "qcom,rmtfs-mem";
-			/* 0x280000 usable (modem requests exactly that) + 2 guard
-			 * pages taken off by qcom,use-guard-pages. */
-			size = <0 0x282000>;
+			size = <0 0x280000>;
 			alloc-ranges = <0 0xa4000000 0 0x10000000>;
 			alignment = <0 0x400000>;
 			no-map;
 			qcom,client-id = <1>;
-			qcom,use-guard-pages;
 			qcom,vmid = <15>;
 		};
 		pil_gpu_mem: pil-gpu-mem@8bc15400 {
