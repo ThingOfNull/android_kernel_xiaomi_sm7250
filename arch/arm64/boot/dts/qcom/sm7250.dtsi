@@ -1712,6 +1712,8 @@
 					<&rpmhpd RPMHPD_MSS>;
 			power-domain-names = "cx", "mss";
 
+			interconnects = <&aggre2_noc MASTER_CRYPTO_CORE_0 0 &mc_virt SLAVE_EBI_CH0 0>;
+
 			memory-region = <&modem_wlan_mem>;
 
 			qcom,qmp = <&spm>;
