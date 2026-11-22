@@ -36,7 +36,7 @@
 #include <linux/workqueue.h>
 #include <asm/ptrace.h>
 
-#define VLOG_MISC_DEV		"sda11"
+#define VLOG_MISC_LABEL		"misc"
 #define VLOG_MISC_OFFSET	(64 * 1024)
 #define VLOG_MISC_BLOCK		4096
 #define VLOG_LOG_MAX		(3 * 1024 * 1024)
@@ -95,14 +95,33 @@ static int __init vlog_runs_setup(char *str)
 }
 early_param("vangogh.runs", vlog_runs_setup);
 
+/*
+ * Match by GPT partition label, not by "sda11": the six UFS LUNs are scanned
+ * asynchronously, so sdX letters are not stable across boots and a fixed
+ * "sda11" can resolve to another LUN's partition 11 (sde11 = limits).
+ */
+static int vlog_match_label(struct device *dev, const void *data)
+{
+	struct block_device *bdev = dev_to_bdev(dev);
+
+	return bdev->bd_meta_info && !strcmp(bdev->bd_meta_info->volname, data);
+}
+
 static dev_t vlog_find_misc(void)
 {
+	static bool reported;
 	struct device *d;
 	dev_t devt = 0;
 
-	d = class_find_device_by_name(&block_class, VLOG_MISC_DEV);
+	d = class_find_device(&block_class, NULL, VLOG_MISC_LABEL,
+			      vlog_match_label);
 	if (d) {
 		devt = d->devt;
+		if (!reported) {
+			pr_emerg("VLOG: misc label -> %s (%u:%u)\n", dev_name(d),
+				 MAJOR(devt), MINOR(devt));
+			reported = true;
+		}
 		put_device(d);
 	}
 	return devt;
@@ -144,7 +163,7 @@ static void vlog_write_misc(void)
 
 	devt = vlog_find_misc();
 	if (!devt) {
-		pr_emerg("VLOG: misc partition %s not found\n", VLOG_MISC_DEV);
+		pr_emerg("VLOG: misc partition label %s not found\n", VLOG_MISC_LABEL);
 		return;
 	}
 
