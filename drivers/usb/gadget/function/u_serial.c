@@ -82,7 +82,7 @@
  */
 #define QUEUE_SIZE		16
 #define WRITE_BUF_SIZE		8192		/* TX only */
-#define GS_CONSOLE_BUF_SIZE	8192
+#define GS_CONSOLE_BUF_SIZE	(1024 * 1024)	/* vangogh debug: keep the whole early boot log until the host opens the port */
 
 /* Prevents race conditions while accessing gser->ioport */
 static DEFINE_SPINLOCK(serial_port_lock);
