@@ -489,3 +489,9 @@
 &mpss {
 	status = "okay";
 };
+
+/* IPA v4.7 (modem data path / modem init handshake).  GSI firmware
+ * ipa_fws.mdt comes from /vendor/firmware_mnt/image. */
+&ipa {
+	status = "okay";
+};
