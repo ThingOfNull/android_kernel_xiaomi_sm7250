@@ -543,3 +543,21 @@
 	vdd-3.3-ch1-supply = <&vreg_l11c_3p3>;
 	status = "okay";
 };
+
+/*
+ * Goodix FOD (under-display) fingerprint, platform device driven by the
+ * out-of-tree goodix_fp module (/root/vg-kmod/goodix_fp, ported from the
+ * 4.19 drivers/input/fingerprint/goodix_fod).  GPIOs from the 4.19
+ * vangogh-sm7250.dtsi fingerprint_goodix node (pwr 68, reset 63, irq 121).
+ * The sensor itself is driven from the TZ TA (qseecom); the kernel side only
+ * handles power/reset/irq and forwards IRQs over netlink 25.
+ */
+/ {
+	fingerprint_goodix {
+		compatible = "goodix,fingerprint";
+		pwr-gpios = <&tlmm 68 GPIO_ACTIVE_HIGH>;
+		reset-gpios = <&tlmm 63 GPIO_ACTIVE_HIGH>;
+		irq-gpios = <&tlmm 121 GPIO_ACTIVE_HIGH>;
+		status = "okay";
+	};
+};
