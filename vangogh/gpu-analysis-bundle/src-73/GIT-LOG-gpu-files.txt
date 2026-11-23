@@ -1,0 +1,17 @@
+496626ed0 gpu: silence VGMAP debug flood (pr_err→pr_debug)
+86615b32e iommu/arm/arm-smmu: scope vangogh ASID offset to GPU context bank 0
+f23435d9b drm/msm/a6xx: vangogh.vendorseq full vendor pagetable-switch ordering
+5128ea9d7 iommu/arm-smmu, drm/msm: vangogh ASID offset knobs (vendor uses cbndx+1)
+12d72e71c drm/msm/a6xx: A620 pagetable-switch knob and fault diagnostics
+eed4f3058 drm/msm/adreno: align A620 quirks with upstream v4 catalog
+b3a8e1e4c drm/msm/a6xx: program PDC TCS3 from cmd-db; dump VAPDC addresses
+bcb2b8373 drm/msm/a6xx: vangogh.waitfence diagnostic for the pagetable-switch race
+abaa7f7b9 drm/msm/adreno: vangogh GPU power diagnostics (vangogh.nogpupm/gpuperf)
+2461b6e3f drm/msm: map the sm7250 NULL page writable (PRR write semantics)
+9b99451f2 vangogh/SM7250: 7.3 mainline bring-up snapshot
+49b962e8c gpu full support with dynamic freq
+f8f4a72b8 ufs full works(clean)
+21407e49f ufs partly works, but read still timeout(dirty)
+813cbd083 impl sm7250 adreno 620 drivers
+cc8de2b23 add qualcomm sm7250 support; add xiaomi picasso support
+51e2945e2 init repo

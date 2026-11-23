@@ -1,0 +1,28 @@
+179.87 1001.95
+[  177.412671] servicemanager: Caller(pid=762,uid=1072,sid=u:r:gpuservice:s0) Since 'stats' could not be found trying to start it as a lazy AIDL service. (if it's not con
+[  177.414207] servicemanager: Caller(pid=762,uid=1072,sid=u:r:gpuservice:s0) Tried to start aidl service stats as a lazy service, but was unable to. Usually this happens
+[  177.823280] adreno 3d00000.gpu: [drm:a6xx_recover] *ERROR* cx gdsc didn't collapse
+[  178.138236] init: Control message: Could not find 'vendor.qti.data.factory@2.0::IFactory/default' for ctl.interface_start from pid: 291 (/system/system_ext/bin/hwservi
+[  178.414448] servicemanager: Caller(pid=762,uid=1072,sid=u:r:gpuservice:s0) Since 'stats' could not be found trying to start it as a lazy AIDL service. (if it's not con
+[  178.415516] servicemanager: Caller(pid=762,uid=1072,sid=u:r:gpuservice:s0) Tried to start aidl service stats as a lazy service, but was unable to. Usually this happens
+[  178.883737] servicemanager: Caller(pid=6640,uid=10113,sid=u:r:platform_app:s0:c512,c768) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF m
+[  178.885192] servicemanager: Caller(pid=6640,uid=10113,sid=u:r:platform_app:s0:c512,c768) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF m
+[  179.067006] servicemanager: Caller(pid=6691,uid=10115,sid=u:r:priv_app:s0:c512,c768) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF manif
+[  179.067918] servicemanager: Caller(pid=6691,uid=10115,sid=u:r:priv_app:s0:c512,c768) Found android.hardware.graphics.allocator.IAllocator/default in device VINTF manif
+[  179.139557] init: Control message: Could not find 'vendor.qti.data.factory@2.0::IFactory/default' for ctl.interface_start from pid: 291 (/system/system_ext/bin/hwservi
+[  179.415167] servicemanager: Caller(pid=762,uid=1072,sid=u:r:gpuservice:s0) Since 'stats' could not be found trying to start it as a lazy AIDL service. (if it's not con
+[  179.415935] servicemanager: Caller(pid=762,uid=1072,sid=u:r:gpuservice:s0) Tried to start aidl service stats as a lazy service, but was unable to. Usually this happens
+[  179.779030] msm_dpu ae01000.display-controller: [drm:hangcheck_handler] *ERROR* 06020002: hangcheck detected gpu lockup rb 0!
+[  179.779052] msm_dpu ae01000.display-controller: [drm:hangcheck_handler] *ERROR* 06020002:     completed fence: 345
+[  179.779058] msm_dpu ae01000.display-controller: [drm:hangcheck_handler] *ERROR* 06020002:     submitted fence: 351
+[  179.779213] msm_dpu ae01000.display-controller: [drm:recover_worker] *ERROR* 06020002: hangcheck recover!
+[  179.779260] msm_dpu ae01000.display-controller: [drm:recover_worker] *ERROR* 06020002: offending task: RenderThread (com.android.launcher3)
+[  180.063583] init: SVC_EXEC service 'exec 268 (/system/bin/flags_health_check UPDATABLE_CRASHING)' pid 6777 (uid 1000 gid 1000+0 context default) started; waiting...
+[  180.140870] init: Control message: Could not find 'vendor.qti.data.factory@2.0::IFactory/default' for ctl.interface_start from pid: 291 (/system/system_ext/bin/hwservi
+[  180.253197] init: SVC_EXEC service 'exec 269 (/system/bin/flags_health_check UPDATABLE_CRASHING)' pid 6782 (uid 1000 gid 1000+0 context default) started; waiting...
+[  180.297955] init: SVC_EXEC service 'exec 270 (/system/bin/flags_health_check UPDATABLE_CRASHING)' pid 6783 (uid 1000 gid 1000+0 context default) started; waiting...
+[  180.367785] init: SVC_EXEC service 'exec 271 (/system/bin/flags_health_check UPDATABLE_CRASHING)' pid 6785 (uid 1000 gid 1000+0 context default) started; waiting...
+[  180.416098] servicemanager: Caller(pid=762,uid=1072,sid=u:r:gpuservice:s0) Since 'stats' could not be found trying to start it as a lazy AIDL service. (if it's not con
+[  180.417321] servicemanager: Caller(pid=762,uid=1072,sid=u:r:gpuservice:s0) Tried to start aidl service stats as a lazy service, but was unable to. Usually this happens
+skiavk
+

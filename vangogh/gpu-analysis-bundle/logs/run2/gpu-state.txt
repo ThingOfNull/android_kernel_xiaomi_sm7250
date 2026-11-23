@@ -1,0 +1,4 @@
+simple_ondemand
+150000000
+150000000 275000000 400000000 500000000 625000000
+cat: /sys/kernel/debug/dri/0/gpu: No such file or directory
