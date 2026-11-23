@@ -69,3 +69,25 @@
 - 禁止为了"表面正常"关掉功能或加隐藏旁路；软件渲染之类的显式开关只能作为临时手段，并且必须记录。
 - 保留 watchdog 和 adb；不改电池或充电参数；不刷 abl/xbl 等底层分区。
 - 功能对比以 4.19 官方内核为准，不用 5.10。
+
+## 8. 2026-11-24 阶段冻结（用户决定转向 WiFi 等其他设备）
+
+### 已证实 [实机已验证]
+- **recover 已修**：分支 `gpu-recover-fix` a4212d903（graceful GMU shutdown → cold restart）。fault 后 11–13 s 内 GPU 重新初始化（`VGREC hw-init-end needs_hw_init=0`），桌面/设置可继续渲染。镜像 `out/mainline-73/boot-H2G12-graceful.img`。
+- **首次 fault 规律**：base4 32.5 s、fq1 32.0 s、hw1 32.4 s、ab-hbb-2 44.2 s；base3/cap1 整轮无 fault。均为 `com.android.systemui` RenderThread，RBBM_STATUS `00800007`（CP busy + CP/CX AHB master busy），`RBBM_STATUS3=0`（无 SMMU stall），rptr==wptr。
+- **恢复后可能再 fault**（fq1：恢复后 26 ms 再次 fault，之后约 11 s 循环，status 变为 `00E01005`），期间 UI ANR。
+- **UBWC HBB 14（H6）无效**：分支 `gpu-hbb14` 6f9e0ac9c，`boot-H2G13-hbb14.img`；显示正常，但 ab-hbb-2 仍在 44.2 s fault。
+- **150 MHz OPP 只影响卡顿不影响 fault**：simple_ondemand 大部分时间停在 150 MHz → UI 慢（SystemUI 90th 48 ms）；min_freq 提到 275 MHz 后 fault 仍出现。
+- devcoredump 可用（`msm.rd_full=1`），hw1 抓到 1 MB dump：`claude-diag-1124/hw1/devcd-1.txt`；解码工具 `out/claude-tools/cmdstream/decode_devcd.py`。
+- hwuimacro（skiavk）600 帧 backdropblur 无 fault——单纯 GPU 负载不触发。
+
+### 推断（未证实）
+- [推断] dump 中 CP_ROQ 位置推算 SQE 停在 IB1 `CP_EVENT_WRITE PC_CCU_RESOLVE_TS`（event 0x1a, dword `70460004 0000001a 00004000 00000001 00000000`），非报告所说 CACHE_FLUSH_TS。
+- [推断] 首次 fault 集中在开机 ~32 s（SystemUI 首批渲染），更像开机流程中某一时刻（DCVS/带宽/时钟迁移）而非负载强度。
+
+### 下一步最有价值的验证（按性价比）
+1. H1 动态带宽：去掉 `qcom,gpu-bw-levels-kBps`（回落单级 BW 表，与 avicii 一致），≥3 轮记录首次 fault。
+2. H4：cmdline `vangogh.waitidle=1`（已有开关），≥3 轮。
+3. H2：`msm.disable_acd=1`，≥3 轮（acd1 只跑了 50 s）。
+4. 每次 fault 都抓 devcoredump，比较卡点是否总是 event 0x1a。
+工具：`claude-tools/abrun.sh <img> <outdir>`（单轮 A/B），`devcdwatch.sh`。
