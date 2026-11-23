@@ -1912,6 +1912,7 @@ static void a6xx_recover(struct msm_gpu *gpu)
 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
 	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
 	struct a6xx_gmu *gmu = &a6xx_gpu->gmu;
+	unsigned int suspend_count;
 	int active_submits;
 
 	adreno_dump_info(gpu);
@@ -1932,10 +1933,16 @@ static void a6xx_recover(struct msm_gpu *gpu)
 
 	a6xx_gpu->hung = true;
 
+	DRM_DEV_ERROR(&gpu->pdev->dev, "recover: step1 usage=%d status=%d\n",
+		      atomic_read(&gpu->pdev->dev.power.usage_count),
+		      gpu->pdev->dev.power.runtime_status);
+
 	pm_runtime_dont_use_autosuspend(&gpu->pdev->dev);
 
 	/* active_submit won't change until we make a submission */
 	mutex_lock(&gpu->active_lock);
+	DRM_DEV_ERROR(&gpu->pdev->dev, "recover: step2 active_lock taken, active_submits=%d\n",
+		      gpu->active_submits);
 	active_submits = gpu->active_submits;
 
 	/*
@@ -1953,6 +1960,8 @@ static void a6xx_recover(struct msm_gpu *gpu)
 		a6xx_gpu_sw_reset(gpu, false);
 	}
 
+	suspend_count = gpu->suspend_count;
+
 	reinit_completion(&gmu->pd_gate);
 	dev_pm_genpd_add_notifier(gmu->cxpd, &gmu->pd_nb);
 	dev_pm_genpd_synced_poweroff(gmu->cxpd);
@@ -1961,8 +1970,13 @@ static void a6xx_recover(struct msm_gpu *gpu)
 	if (active_submits)
 		pm_runtime_put(&gpu->pdev->dev);
 
+	DRM_DEV_ERROR(&gpu->pdev->dev, "recover: step3 before put_sync usage=%d\n",
+		      atomic_read(&gpu->pdev->dev.power.usage_count));
 	/* And the final one from recover worker */
 	pm_runtime_put_sync(&gpu->pdev->dev);
+	DRM_DEV_ERROR(&gpu->pdev->dev, "recover: step4 after put_sync usage=%d suspend_count=%u->%u\n",
+		      atomic_read(&gpu->pdev->dev.power.usage_count),
+		      suspend_count, gpu->suspend_count);
 
 	if (!wait_for_completion_timeout(&gmu->pd_gate, msecs_to_jiffies(1000)))
 		DRM_DEV_ERROR(&gpu->pdev->dev, "cx gdsc didn't collapse\n");
@@ -1976,10 +1990,41 @@ static void a6xx_recover(struct msm_gpu *gpu)
 
 	pm_runtime_get_sync(&gpu->pdev->dev);
 
+	/*
+	 * vangogh: the recovery above relies on the runtime-PM usage count
+	 * reaching zero so that pm_suspend/pm_resume power-cycle the GMU and
+	 * set needs_hw_init.  When something else pins the device active
+	 * (e.g. the probe-time reference this tree keeps), no suspend happens,
+	 * msm_gpu_hw_init() returns early and the hung GPU is reused as is.
+	 * Detect that and do the power cycle explicitly, forcing the GMU off
+	 * like the downstream kgsl reset path (a6xx_gmu_suspend: RPMh votes,
+	 * CM3 reset, RBBM reset, GX collapse) instead of a graceful slumber.
+	 */
+	if (gpu->suspend_count == suspend_count) {
+		int ret;
+
+		DRM_DEV_ERROR(&gpu->pdev->dev,
+			      "recover: runtime suspend did not happen, forcing GMU cold restart\n");
+		gmu->hung = true;
+		msm_perfcntr_suspend(gpu);
+		ret = gpu->funcs->pm_suspend(gpu);
+		DRM_DEV_ERROR(&gpu->pdev->dev,
+			      "recover: forced suspend ret=%d gx_on=%d\n", ret,
+			      adreno_gpu->funcs->gx_is_on(adreno_gpu));
+		ret = gpu->funcs->pm_resume(gpu);
+		if (!ret)
+			ret = msm_perfcntr_resume(gpu);
+		DRM_DEV_ERROR(&gpu->pdev->dev,
+			      "recover: forced resume ret=%d needs_hw_init=%d\n",
+			      ret, gpu->needs_hw_init);
+	}
+
 	gpu->active_submits = active_submits;
 	mutex_unlock(&gpu->active_lock);
 
 	msm_gpu_hw_init(gpu);
+	if (gpu->needs_hw_init)
+		DRM_DEV_ERROR(&gpu->pdev->dev, "recover: hw_init did not complete\n");
 	a6xx_gpu->hung = false;
 }
 

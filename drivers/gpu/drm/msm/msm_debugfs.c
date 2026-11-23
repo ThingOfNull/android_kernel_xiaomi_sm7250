@@ -260,6 +260,26 @@ DEFINE_DEBUGFS_ATTRIBUTE(shrink_fops,
 			 "0x%08llx\n");
 
 /*
+ * vangogh debug: writing any value queues the same recover_work that
+ * hangcheck uses, to exercise GPU recovery without waiting for a real hang.
+ */
+static int vg_recover_set(void *data, u64 val)
+{
+	struct drm_device *dev = data;
+	struct msm_drm_private *priv = dev->dev_private;
+	struct msm_gpu *gpu = priv->gpu;
+
+	if (!gpu)
+		return -ENODEV;
+
+	DRM_DEV_ERROR(dev->dev, "vg_recover: manual recover requested\n");
+	kthread_queue_work(gpu->worker, &gpu->recover_work);
+	return 0;
+}
+
+DEFINE_DEBUGFS_ATTRIBUTE(vg_recover_fops, NULL, vg_recover_set, "%llu\n");
+
+/*
  * Return the number of microseconds to wait until stall-on-fault is
  * re-enabled. If 0 then it is already enabled or will be re-enabled on the
  * next submit (unless there's a leftover devcoredump). This is useful for
@@ -404,6 +424,10 @@ void msm_debugfs_init(struct drm_minor *minor)
 
 	debugfs_create_file("shrink", S_IRWXU, minor->debugfs_root,
 		dev, &shrink_fops);
+
+	if (priv->gpu_pdev)
+		debugfs_create_file("vg_recover", 0200, minor->debugfs_root,
+				    dev, &vg_recover_fops);
 
 	fault_create_debugfs_attr("fail_gem_alloc", minor->debugfs_root,
 				  &fail_gem_alloc);
