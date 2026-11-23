@@ -4490,6 +4490,14 @@ static int __qseecom_send_modfd_cmd(struct qseecom_dev_handle *data,
 	void *origin_req_buf_kvirt, *origin_rsp_buf_kvirt;
 	phys_addr_t pa;
 	u8 *va = NULL;
+	/*
+	 * 7.3 port: the bounce buffer handed to TZ must be SHM-bridged.  4.19
+	 * used dma_alloc_coherent() here, which TZ could access through the
+	 * downstream default HLOS bridge; on 7.3 only qcom_tzmem memory is
+	 * bridged and TZ rejects the coherent buffer (scm -22, gfmonet
+	 * fingerprint TA, 2026-11-24 fp5: req_ptr=0x870c5000).
+	 */
+	struct qtee_shm bounce_shm = {0};
 
 	ret = copy_from_user(&req, argp, sizeof(req));
 	if (ret) {
@@ -4520,12 +4528,12 @@ static int __qseecom_send_modfd_cmd(struct qseecom_dev_handle *data,
 	origin_rsp_buf_kvirt = (void *)__qseecom_uvirt_to_kvirt(data,
 				(uintptr_t)req.resp_buf);
 
-	/* Allocate kernel buffer for request and response*/
-	ret = __qseecom_alloc_coherent_buf(req.cmd_req_len + req.resp_len,
-					&va, &pa);
-	if (ret) {
-		pr_err("Failed to allocate coherent buf, ret %d\n", ret);
-		return ret;
+	/* Allocate kernel buffer for request and response (SHM-bridged) */
+	va = __qseecom_alloc_tzbuf(req.cmd_req_len + req.resp_len,
+					&pa, &bounce_shm);
+	if (!va) {
+		pr_err("Failed to allocate tz bounce buf\n");
+		return -ENOMEM;
 	}
 
 	req.cmd_req_buf = va;
@@ -4565,9 +4573,7 @@ static int __qseecom_send_modfd_cmd(struct qseecom_dev_handle *data,
 	memcpy(origin_req_buf_kvirt, req.cmd_req_buf, req.cmd_req_len);
 
 out:
-	if (req.cmd_req_buf)
-		__qseecom_free_coherent_buf(req.cmd_req_len + req.resp_len,
-			req.cmd_req_buf, (phys_addr_t)send_cmd_req.cmd_req_buf);
+	__qseecom_free_tzbuf(&bounce_shm);
 
 	return ret;
 }
