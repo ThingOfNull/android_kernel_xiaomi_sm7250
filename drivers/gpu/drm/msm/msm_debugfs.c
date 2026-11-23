@@ -280,6 +280,32 @@ static int vg_recover_set(void *data, u64 val)
 DEFINE_DEBUGFS_ATTRIBUTE(vg_recover_fops, NULL, vg_recover_set, "%llu\n");
 
 /*
+ * vangogh debug: power-cycle a healthy GPU (no hang) through the same
+ * pm_suspend/pm_resume + hw_init path the forced recovery uses, to tell a
+ * broken GMU cold-boot sequence apart from hang-state leftovers.
+ * Writing 1 = graceful stop (gmu->hung=false), 2 = forced stop.
+ */
+static int vg_coldcycle_set(void *data, u64 val)
+{
+	struct drm_device *dev = data;
+	struct msm_drm_private *priv = dev->dev_private;
+	struct msm_gpu *gpu = priv->gpu;
+	int ret;
+
+	if (!gpu || !gpu->funcs->vg_coldcycle)
+		return -ENODEV;
+
+	DRM_DEV_ERROR(dev->dev, "vg_coldcycle: mode %llu requested\n", val);
+	mutex_lock(&gpu->lock);
+	ret = gpu->funcs->vg_coldcycle(gpu, val == 2);
+	mutex_unlock(&gpu->lock);
+	DRM_DEV_ERROR(dev->dev, "vg_coldcycle: done ret=%d\n", ret);
+	return ret;
+}
+
+DEFINE_DEBUGFS_ATTRIBUTE(vg_coldcycle_fops, NULL, vg_coldcycle_set, "%llu\n");
+
+/*
  * Return the number of microseconds to wait until stall-on-fault is
  * re-enabled. If 0 then it is already enabled or will be re-enabled on the
  * next submit (unless there's a leftover devcoredump). This is useful for
@@ -428,6 +454,9 @@ void msm_debugfs_init(struct drm_minor *minor)
 	if (priv->gpu_pdev)
 		debugfs_create_file("vg_recover", 0200, minor->debugfs_root,
 				    dev, &vg_recover_fops);
+	if (priv->gpu_pdev)
+		debugfs_create_file("vg_coldcycle", 0200, minor->debugfs_root,
+				    dev, &vg_coldcycle_fops);
 
 	fault_create_debugfs_attr("fail_gem_alloc", minor->debugfs_root,
 				  &fail_gem_alloc);

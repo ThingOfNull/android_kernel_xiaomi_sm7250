@@ -2031,6 +2031,42 @@ static void a6xx_recover(struct msm_gpu *gpu)
 	a6xx_gpu->hung = false;
 }
 
+/*
+ * vangogh debug: power-cycle a healthy GPU through pm_suspend/pm_resume and
+ * hw_init (the forced-recovery path).  Caller holds gpu->lock.
+ */
+static int a6xx_vg_coldcycle(struct msm_gpu *gpu, bool forced)
+{
+	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
+	struct a6xx_gpu *a6xx_gpu = to_a6xx_gpu(adreno_gpu);
+	int ret;
+
+	mutex_lock(&gpu->active_lock);
+	if (gpu->active_submits) {
+		mutex_unlock(&gpu->active_lock);
+		return -EBUSY;
+	}
+
+	/* hung makes vg_rec_mark() log every stage */
+	a6xx_gpu->hung = true;
+	a6xx_gpu->gmu.hung = forced;
+	pr_emerg("VGCC begin forced=%d\n", forced);
+	msm_perfcntr_suspend(gpu);
+	ret = gpu->funcs->pm_suspend(gpu);
+	pr_emerg("VGCC suspend ret=%d\n", ret);
+	ret = gpu->funcs->pm_resume(gpu);
+	if (!ret)
+		ret = msm_perfcntr_resume(gpu);
+	pr_emerg("VGCC resume ret=%d needs_hw_init=%d\n", ret, gpu->needs_hw_init);
+	mutex_unlock(&gpu->active_lock);
+
+	if (!ret)
+		ret = msm_gpu_hw_init(gpu);
+	pr_emerg("VGCC hw_init ret=%d needs_hw_init=%d\n", ret, gpu->needs_hw_init);
+	a6xx_gpu->hung = false;
+	return ret;
+}
+
 static const char *a6xx_uche_fault_block(struct msm_gpu *gpu, u32 mid)
 {
 	struct adreno_gpu *adreno_gpu = to_adreno_gpu(gpu);
@@ -3281,6 +3317,7 @@ const struct adreno_gpu_funcs a6xx_gpu_funcs = {
 		.pm_suspend = a6xx_gmu_pm_suspend,
 		.pm_resume = a6xx_gmu_pm_resume,
 		.recover = a6xx_recover,
+		.vg_coldcycle = a6xx_vg_coldcycle,
 		.submit = a6xx_submit,
 		.active_ring = a6xx_active_ring,
 		.irq = a6xx_irq,
@@ -3319,6 +3356,7 @@ const struct adreno_gpu_funcs a6xx_gmuwrapper_funcs = {
 		.pm_suspend = a6xx_pm_suspend,
 		.pm_resume = a6xx_pm_resume,
 		.recover = a6xx_recover,
+		.vg_coldcycle = a6xx_vg_coldcycle,
 		.submit = a6xx_submit,
 		.active_ring = a6xx_active_ring,
 		.irq = a6xx_irq,
@@ -3353,6 +3391,7 @@ const struct adreno_gpu_funcs a7xx_gpu_funcs = {
 		.pm_suspend = a6xx_gmu_pm_suspend,
 		.pm_resume = a6xx_gmu_pm_resume,
 		.recover = a6xx_recover,
+		.vg_coldcycle = a6xx_vg_coldcycle,
 		.submit = a7xx_submit,
 		.active_ring = a6xx_active_ring,
 		.irq = a6xx_irq,

@@ -65,6 +65,7 @@ struct msm_gpu_funcs {
 	irqreturn_t (*irq)(struct msm_gpu *irq);
 	struct msm_ringbuffer *(*active_ring)(struct msm_gpu *gpu);
 	void (*recover)(struct msm_gpu *gpu);
+	int (*vg_coldcycle)(struct msm_gpu *gpu, bool forced); /* vangogh debug */
 	void (*destroy)(struct msm_gpu *gpu);
 #if defined(CONFIG_DEBUG_FS) || defined(CONFIG_DEV_COREDUMP)
 	/* show GPU status in debugfs: */
