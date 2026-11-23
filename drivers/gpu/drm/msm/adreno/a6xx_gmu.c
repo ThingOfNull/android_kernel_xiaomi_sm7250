@@ -1638,26 +1638,6 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 	a6xx_gmu_gxpd_get(gmu);
 	vg_rec_mark(gmu, "rs2-gxpd-get", false);
 
-	/*
-	 * vangogh: a forced recovery collapses GX through the GX gdsc's
-	 * default disable (SW_COLLAPSE=1), and the GX gdsc's enable is a
-	 * no-op, so SW_COLLAPSE is only cleared again when the CX gdsc
-	 * really powers off (register reset).  This tree keeps the GPU
-	 * runtime-active, so CX never collapses and the stale SW_COLLAPSE
-	 * keeps GX off: the GMU firmware then never acks OOB GPU_SET.
-	 * Downstream kgsl gets the reset for free because it waits up to
-	 * 5 s for CX to drop.  Hand GX back to the GMU explicitly.
-	 */
-	if (a6xx_gpu->hung) {
-		u32 gdscr = gmu_read(gmu, REG_A6XX_GPU_CC_GX_GDSCR);
-
-		if (gdscr & BIT(0)) {
-			gmu_rmw(gmu, REG_A6XX_GPU_CC_GX_GDSCR, BIT(0), 0);
-			pr_emerg("VGREC rs2b: cleared stale GX SW_COLLAPSE (gdscr %08x -> %08x)\n",
-				 gdscr, gmu_read(gmu, REG_A6XX_GPU_CC_GX_GDSCR));
-		}
-	}
-
 	/* Use a known rate to bring up the GMU */
 	clk_set_rate(gmu->core_clk, 200000000);
 	clk_set_rate(gmu->hub_clk, adreno_is_a740_family(adreno_gpu) ?
@@ -1854,7 +1834,17 @@ int a6xx_gmu_stop(struct a6xx_gpu *a6xx_gpu)
 	 * domain. Usually the GMU does this but only if the shutdown sequence
 	 * was successful
 	 */
-	a6xx_gmu_gxpd_put(gmu);
+	/*
+	 * vangogh experiment: during a forced recovery do not collapse GX from
+	 * the CPU.  On SM7250 a CPU-side GX collapse (SW_COLLAPSE via the GX
+	 * gdsc) leaves GX off for good: the next GMU cold boot never brings
+	 * it back and OOB GPU_SET is never acked (runs g8-g11).  Keep the
+	 * reference balanced by putting it without touching the hardware.
+	 */
+	if (a6xx_gpu->hung && !IS_ERR_OR_NULL(gmu->gxpd))
+		pm_runtime_put_noidle(gmu->gxpd);
+	else
+		a6xx_gmu_gxpd_put(gmu);
 
 	vg_rec_mark(gmu, "st3-gxpd-put", false);
 	clk_bulk_disable_unprepare(gmu->nr_clocks, gmu->clocks);
