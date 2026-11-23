@@ -2008,9 +2008,10 @@ static void a6xx_recover(struct msm_gpu *gpu)
 		gmu->hung = true;
 		msm_perfcntr_suspend(gpu);
 		ret = gpu->funcs->pm_suspend(gpu);
+		/* GMU is unclocked/unpowered here: do not touch its registers */
 		DRM_DEV_ERROR(&gpu->pdev->dev,
-			      "recover: forced suspend ret=%d gx_on=%d\n", ret,
-			      adreno_gpu->funcs->gx_is_on(adreno_gpu));
+			      "recover: forced suspend ret=%d\n", ret);
+		pr_emerg("VGREC pm-resume-begin\n");
 		ret = gpu->funcs->pm_resume(gpu);
 		if (!ret)
 			ret = msm_perfcntr_resume(gpu);
@@ -2022,7 +2023,9 @@ static void a6xx_recover(struct msm_gpu *gpu)
 	gpu->active_submits = active_submits;
 	mutex_unlock(&gpu->active_lock);
 
+	pr_emerg("VGREC hw-init-begin needs_hw_init=%d\n", gpu->needs_hw_init);
 	msm_gpu_hw_init(gpu);
+	pr_emerg("VGREC hw-init-end needs_hw_init=%d\n", gpu->needs_hw_init);
 	if (gpu->needs_hw_init)
 		DRM_DEV_ERROR(&gpu->pdev->dev, "recover: hw_init did not complete\n");
 	a6xx_gpu->hung = false;

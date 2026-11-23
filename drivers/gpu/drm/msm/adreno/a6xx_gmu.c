@@ -612,6 +612,19 @@ int a6xx_gmu_set_oob(struct a6xx_gmu *gmu, enum a6xx_gmu_oob_state state)
 			"Timeout waiting for GMU OOB set %s: 0x%x\n",
 				a6xx_gmu_oob_bits[state].name,
 				gmu_read(gmu, REG_A6XX_GMU_GMU2HOST_INTR_INFO));
+		/* vangogh: one-shot state dump to see why the GMU did not ack */
+		DRM_DEV_ERROR(gmu->dev,
+			"VGOOB req=%d ack=%d host2gmu_raw=%08x fwinit=%08x cm3sys=%08x sptprac=%08x gxgdscr=%08x gxmisc=%08x rpmh=%08x busy=%08x general7=%08x\n",
+			request, ack,
+			gmu_read(gmu, REG_A6XX_GMU_HOST2GMU_INTR_RAW_INFO),
+			gmu_read(gmu, REG_A6XX_GMU_CM3_FW_INIT_RESULT),
+			gmu_read(gmu, REG_A6XX_GMU_CM3_SYSRESET),
+			gmu_read(gmu, REG_A6XX_GMU_SPTPRAC_PWR_CLK_STATUS),
+			gmu_read(gmu, REG_A6XX_GPU_CC_GX_GDSCR),
+			gmu_read(gmu, REG_A6XX_GPU_CC_GX_DOMAIN_MISC),
+			gmu_read(gmu, REG_A6XX_GPU_GMU_CX_GMU_RPMH_POWER_STATE),
+			gmu_read(gmu, REG_A6XX_GPU_GMU_AO_GPU_CX_BUSY_STATUS),
+			gmu_read(gmu, REG_A6XX_GMU_GENERAL_7));
 	}
 
 	/* Clear the acknowledge interrupt */
@@ -1382,6 +1395,31 @@ static void a6xx_gmu_rpmh_off(struct a6xx_gmu *gmu)
 		val, (val & 1), 100, 1000);
 }
 
+/*
+ * vangogh recover diagnostics: log one stage and give the periodic VLOG
+ * writer (500 ms) time to persist it before the next, possibly fatal, step.
+ * Only active during a6xx_recover().
+ */
+static void vg_rec_mark(struct a6xx_gmu *gmu, const char *stage, bool regs)
+{
+	struct a6xx_gpu *a6xx_gpu = container_of(gmu, struct a6xx_gpu, gmu);
+
+	if (!a6xx_gpu->hung)
+		return;
+
+	if (regs)
+		pr_emerg("VGREC %s: gx_on=%d busy=%08x sptprac=%08x rpmh_state=%08x gxgdscr=%08x gxmisc=%08x\n",
+			 stage, a6xx_gpu->base.funcs->gx_is_on(&a6xx_gpu->base),
+			 gmu_read(gmu, REG_A6XX_GPU_GMU_AO_GPU_CX_BUSY_STATUS),
+			 gmu_read(gmu, REG_A6XX_GMU_SPTPRAC_PWR_CLK_STATUS),
+			 gmu_read(gmu, REG_A6XX_GPU_GMU_CX_GMU_RPMH_POWER_STATE),
+			 gmu_read(gmu, REG_A6XX_GPU_CC_GX_GDSCR),
+			 gmu_read(gmu, REG_A6XX_GPU_CC_GX_DOMAIN_MISC));
+	else
+		pr_emerg("VGREC %s\n", stage);
+	msleep(600);
+}
+
 /* Force the GMU off in case it isn't responsive */
 static void a6xx_gmu_force_off(struct a6xx_gmu *gmu)
 {
@@ -1398,20 +1436,26 @@ static void a6xx_gmu_force_off(struct a6xx_gmu *gmu)
 	else
 		gmu_write(&a6xx_gpu->gmu, REG_A6XX_GMU_GMU_PWR_COL_KEEPALIVE, 0);
 
+	vg_rec_mark(gmu, "fo1-enter", true);
 	/* Flush all the queues */
 	a6xx_hfi_stop(gmu);
 
+	vg_rec_mark(gmu, "fo2-hfi-stopped", true);
 	/* Stop the interrupts */
 	a6xx_gmu_irq_disable(gmu);
 
+	vg_rec_mark(gmu, "fo3-irq-off", true);
 	/* Force off SPTP in case the GMU is managing it */
 	a6xx_sptprac_disable(gmu);
 
+	vg_rec_mark(gmu, "fo4-sptp-off", true);
 	a6xx_gemnoc_workaround(gmu);
 
+	vg_rec_mark(gmu, "fo5-gemnoc", true);
 	/* Make sure there are no outstanding RPMh votes */
 	a6xx_gmu_rpmh_off(gmu);
 
+	vg_rec_mark(gmu, "fo6-rpmh-votes", true);
 	/* Clear the WRITEDROPPED fields and put fence into allow mode */
 	gmu_write(gmu, REG_A6XX_GMU_AHB_FENCE_STATUS_CLR, 0x7);
 	gmu_write(gmu, REG_A6XX_GMU_AO_AHB_FENCE_CTRL, 0);
@@ -1419,15 +1463,20 @@ static void a6xx_gmu_force_off(struct a6xx_gmu *gmu)
 	/* Make sure the above writes go through */
 	wmb();
 
+	vg_rec_mark(gmu, "fo7-fence-open", true);
 	/* Halt the gmu cm3 core */
 	gmu_write(gmu, REG_A6XX_GMU_CM3_SYSRESET, 1);
 
+	vg_rec_mark(gmu, "fo8-cm3-reset", true);
 	adreno_gpu->funcs->bus_halt(adreno_gpu, true);
 
+	vg_rec_mark(gmu, "fo9-bus-halted", true);
 	/* Reset GPU core blocks */
 	a6xx_gpu_sw_reset(gpu, true);
 
+	vg_rec_mark(gmu, "fo10-sw-reset", false);
 	a6xx_rpmh_stop(gmu);
+	vg_rec_mark(gmu, "fo11-rsc-stopped", false);
 }
 
 static void a6xx_gmu_set_initial_freq(struct msm_gpu *gpu, struct a6xx_gmu *gmu)
@@ -1581,28 +1630,55 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 
 	gmu->hung = false;
 
+	vg_rec_mark(gmu, "rs0-enter", false);
 	/* Turn on the resources */
 	pm_runtime_get_sync(gmu->dev);
+	vg_rec_mark(gmu, "rs1-gmu-rpm-get", false);
 
 	a6xx_gmu_gxpd_get(gmu);
+	vg_rec_mark(gmu, "rs2-gxpd-get", false);
+
+	/*
+	 * vangogh: a forced recovery collapses GX through the GX gdsc's
+	 * default disable (SW_COLLAPSE=1), and the GX gdsc's enable is a
+	 * no-op, so SW_COLLAPSE is only cleared again when the CX gdsc
+	 * really powers off (register reset).  This tree keeps the GPU
+	 * runtime-active, so CX never collapses and the stale SW_COLLAPSE
+	 * keeps GX off: the GMU firmware then never acks OOB GPU_SET.
+	 * Downstream kgsl gets the reset for free because it waits up to
+	 * 5 s for CX to drop.  Hand GX back to the GMU explicitly.
+	 */
+	if (a6xx_gpu->hung) {
+		u32 gdscr = gmu_read(gmu, REG_A6XX_GPU_CC_GX_GDSCR);
+
+		if (gdscr & BIT(0)) {
+			gmu_rmw(gmu, REG_A6XX_GPU_CC_GX_GDSCR, BIT(0), 0);
+			pr_emerg("VGREC rs2b: cleared stale GX SW_COLLAPSE (gdscr %08x -> %08x)\n",
+				 gdscr, gmu_read(gmu, REG_A6XX_GPU_CC_GX_GDSCR));
+		}
+	}
 
 	/* Use a known rate to bring up the GMU */
 	clk_set_rate(gmu->core_clk, 200000000);
 	clk_set_rate(gmu->hub_clk, adreno_is_a740_family(adreno_gpu) ?
 		     200000000 : 150000000);
+	vg_rec_mark(gmu, "rs3-rates-set", false);
 	ret = clk_bulk_prepare_enable(gmu->nr_clocks, gmu->clocks);
 	if (ret)
 		goto rpm_put;
+	vg_rec_mark(gmu, "rs4-clks-on", true);
 
 	ret = a6xx_gmu_secure_init(a6xx_gpu);
 	if (ret)
 		goto disable_clk;
+	vg_rec_mark(gmu, "rs5-secure-init", true);
 
 	/* Read the slice info on A8x GPUs */
 	a8xx_gpu_get_slice_info(gpu);
 
 	/* Set the bus quota to a reasonable value for boot */
 	a6xx_gmu_set_initial_bw(gpu, gmu);
+	vg_rec_mark(gmu, "rs6-initial-bw", true);
 
 	/* Enable the GMU interrupt */
 	gmu_write(gmu, REG_A6XX_GMU_AO_HOST_INTERRUPT_CLR, ~0);
@@ -1624,13 +1700,16 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 		status = GMU_COLD_BOOT;
 	}
 
+	vg_rec_mark(gmu, "rs7-irq-on", true);
 	ret = a6xx_gmu_fw_start(gmu, status);
 	if (ret)
 		goto disable_irq;
+	vg_rec_mark(gmu, "rs8-fw-started", true);
 
 	ret = a6xx_hfi_start(gmu, status);
 	if (ret)
 		goto disable_irq;
+	vg_rec_mark(gmu, "rs9-hfi-started", true);
 
 	/*
 	 * Turn on the GMU firmware fault interrupt after we know the boot
@@ -1642,10 +1721,12 @@ int a6xx_gmu_resume(struct a6xx_gpu *a6xx_gpu)
 
 	/* Set the GPU to the current freq */
 	a6xx_gmu_set_initial_freq(gpu, gmu);
+	vg_rec_mark(gmu, "rs10-freq-set", true);
 
 	return 0;
 
 disable_irq:
+	pr_emerg("VGREC rs-fail ret=%d\n", ret);
 	disable_irq(gmu->gmu_irq);
 	a6xx_rpmh_stop(gmu);
 disable_clk:
@@ -1763,9 +1844,11 @@ int a6xx_gmu_stop(struct a6xx_gpu *a6xx_gpu)
 	else
 		a6xx_gmu_shutdown(gmu);
 
+	vg_rec_mark(gmu, "st1-gmu-off", false);
 	/* Remove the bus vote */
 	dev_pm_opp_set_opp(&gpu->pdev->dev, NULL);
 
+	vg_rec_mark(gmu, "st2-opp-null", false);
 	/*
 	 * Make sure the GX domain is off before turning off the GMU (CX)
 	 * domain. Usually the GMU does this but only if the shutdown sequence
@@ -1773,9 +1856,12 @@ int a6xx_gmu_stop(struct a6xx_gpu *a6xx_gpu)
 	 */
 	a6xx_gmu_gxpd_put(gmu);
 
+	vg_rec_mark(gmu, "st3-gxpd-put", false);
 	clk_bulk_disable_unprepare(gmu->nr_clocks, gmu->clocks);
+	vg_rec_mark(gmu, "st4-clks-off", false);
 
 	pm_runtime_put_sync(gmu->dev);
+	vg_rec_mark(gmu, "st5-gmu-rpm-put", false);
 
 	return 0;
 }
