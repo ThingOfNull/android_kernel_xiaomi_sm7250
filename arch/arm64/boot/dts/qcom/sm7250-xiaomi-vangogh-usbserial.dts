@@ -522,6 +522,13 @@
 	status = "okay";
 };
 
+/* ADSP (LPASS) via PAS: prerequisite for audio, fastrpc (adsprpcd/sscrpcd) and
+ * sensors.  Vendor PIL split image in /vendor/firmware_mnt/image like mpss. */
+&adsp {
+	firmware-name = "adsp.mdt";
+	status = "okay";
+};
+
 /* IPA v4.7 (modem data path / modem init handshake).  GSI firmware
  * ipa_fws.mdt comes from /vendor/firmware_mnt/image. */
 &ipa {
