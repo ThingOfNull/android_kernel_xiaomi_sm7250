@@ -3,6 +3,7 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/interrupt-controller/irq.h>
+#include <dt-bindings/sound/qcom,q6afe.h>
 #include <dt-bindings/spmi/spmi.h>
 
 #include "sm7250.dtsi"
@@ -56,6 +57,142 @@
 			pmsg-size = <0x40000>;
 			ftrace-size = <0>;
 			no-map;
+		};
+	};
+
+	/*
+	 * WCD9385 codec: headphone/earpiece (RX) and mic (TX/VA) paths only.
+	 * Speaker amplifiers (WSA881x on this SoC family, or CS35L41) are
+	 * deliberately not instantiated anywhere in this tree, so no speaker
+	 * DAI link or spkr-enable GPIO can ever be driven.
+	 *
+	 * Rails/pins from the live 4.19 FDT (see below for provenance).
+	 */
+	wcd9385: audio-codec {
+		compatible = "qcom,wcd9385-codec";
+		/* 4.19 lito-audio-overlay.dtsi: msm_cdc_pinctrl@57 ->
+		 * lito-pinctrl.dtsi "gpio57"; RESET_N active-low as on the
+		 * picasso DTS (same lito reference design). */
+		reset-gpios = <&tlmm 57 GPIO_ACTIVE_LOW>;
+
+		/* Live 4.19 FDT codec node: cdc-vdd-rxtx/vddio/vdd-buck =
+		 * phandle 0x1a = rpmh-regulator-smpa4 (pm8150_s4, 1.8V);
+		 * cdc-vdd-mic-bias = phandle 0x1c9 = rpmh-regulator-bobc1
+		 * (pm8150a_bob, 3.008-3.96V). */
+		vdd-buck-supply = <&vreg_s4a_1p8>;
+		vdd-rxtx-supply = <&vreg_s4a_1p8>;
+		vdd-io-supply = <&vreg_s4a_1p8>;
+		vdd-mic-bias-supply = <&vreg_bob>;
+
+		/* Live 4.19 FDT: qcom,cdc-micbias{1..4}-mv = <0x708> = 1800mV. */
+		qcom,micbias1-microvolt = <1800000>;
+		qcom,micbias2-microvolt = <1800000>;
+		qcom,micbias3-microvolt = <1800000>;
+		qcom,micbias4-microvolt = <1800000>;
+
+		/* Live 4.19 FDT: qcom,msm-mbhc-hphl-swh = 1 and
+		 * qcom,msm-mbhc-gnd-swh = 1 (mainline equivalents). */
+		qcom,hphl-jack-type-normally-closed;
+		qcom,ground-jack-type-normally-closed;
+
+		qcom,rx-device = <&wcd9385_rx>;
+		qcom,tx-device = <&wcd9385_tx>;
+		#sound-dai-cells = <1>;
+	};
+
+	/* ASoC card: WCD Playback / WCD Capture / VA Capture only.
+	 * There is intentionally no WSA/spkr DAI link. */
+	sound {
+		compatible = "qcom,sm7250-sndcard";
+		model = "Xiaomi Mi 10 Lite Zoom (Vangogh) WCD9385";
+
+		audio-routing =
+			"AMIC1", "MIC BIAS1",
+			"AMIC2", "MIC BIAS2",
+			"AMIC5", "MIC BIAS3",
+			"IN1_HPHL", "HPHL_OUT",
+			"IN2_HPHR", "HPHR_OUT",
+			"IN3_AUX", "AUX_OUT",
+			"TX SWR_ADC0", "ADC1_OUTPUT",
+			"TX SWR_ADC1", "ADC2_OUTPUT",
+			"TX SWR_ADC2", "ADC3_OUTPUT",
+			"TX SWR_ADC3", "ADC4_OUTPUT",
+			"RX_TX DEC0_INP", "TX DEC0 MUX",
+			"RX_TX DEC1_INP", "TX DEC1 MUX",
+			"RX_TX DEC2_INP", "TX DEC2 MUX",
+			"RX_TX DEC3_INP", "TX DEC3 MUX",
+			"VA_AIF1 CAP", "VA_MCLK",
+			"VA_AIF2 CAP", "VA_MCLK",
+			"VA_AIF3 CAP", "VA_MCLK",
+			"VA DMIC0", "VA MIC BIAS3",
+			"VA DMIC1", "VA MIC BIAS3",
+			"VA DMIC2", "VA MIC BIAS1",
+			"VA DMIC3", "VA MIC BIAS1",
+			"VA DMIC4", "VA MIC BIAS4",
+			"VA DMIC5", "VA MIC BIAS4",
+			"VA SWR_ADC0", "ADC1_OUTPUT",
+			"VA SWR_ADC1", "ADC2_OUTPUT",
+			"VA SWR_ADC2", "ADC3_OUTPUT",
+			"VA SWR_ADC3", "ADC4_OUTPUT";
+
+		mm1-dai-link {
+			link-name = "MultiMedia1";
+			cpu {
+				sound-dai = <&q6asmdai 0>;
+			};
+		};
+
+		mm2-dai-link {
+			link-name = "MultiMedia2";
+			cpu {
+				sound-dai = <&q6asmdai 1>;
+			};
+		};
+
+		mm3-dai-link {
+			link-name = "MultiMedia3";
+			cpu {
+				sound-dai = <&q6asmdai 2>;
+			};
+		};
+
+		wcd-playback-dai-link {
+			link-name = "WCD Playback";
+			cpu {
+				sound-dai = <&q6afedai RX_CODEC_DMA_RX_0>;
+			};
+			codec {
+				sound-dai = <&wcd9385 0 &swr1 0 &rxmacro 0>;
+			};
+			platform {
+				sound-dai = <&q6routing>;
+			};
+		};
+
+		wcd-capture-dai-link {
+			link-name = "WCD Capture";
+			cpu {
+				sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
+			};
+			codec {
+				sound-dai = <&wcd9385 1 &swr2 0 &txmacro 0>;
+			};
+			platform {
+				sound-dai = <&q6routing>;
+			};
+		};
+
+		va-dai-link {
+			link-name = "VA Capture";
+			cpu {
+				sound-dai = <&q6afedai VA_CODEC_DMA_TX_0>;
+			};
+			codec {
+				sound-dai = <&vamacro 0>;
+			};
+			platform {
+				sound-dai = <&q6routing>;
+			};
 		};
 	};
 };
@@ -369,16 +506,21 @@
 &i2c10 { /delete-property/ pinctrl-0; };
 &i2c11 { /delete-property/ pinctrl-0; };
 
+/*
+ * Audio: re-enable the VA/RX/TX macros, the two SoundWire buses and the
+ * LPASS pin controller.  The SoC dtsi already wires vamacro's
+ * vdd-micb-supply to &vreg_bob, so the /delete-property/ is dropped.
+ * No wsa-macro/spkr nodes exist in this tree.
+ */
 &vamacro {
-	/delete-property/ vdd-micb-supply;
-	status = "disabled";
+	status = "okay";
 };
 
-&rxmacro { status = "disabled"; };
-&txmacro { status = "disabled"; };
-&swr1 { status = "disabled"; };
-&swr2 { status = "disabled"; };
-&lpass_tlmm { status = "disabled"; };
+&rxmacro { status = "okay"; };
+&txmacro { status = "okay"; };
+&swr1 { status = "okay"; };
+&swr2 { status = "okay"; };
+&lpass_tlmm { status = "okay"; };
 
 /* ---- Display (J9 panel, node data from the live 4.19 FDT) ---- */
 &mdss {
@@ -486,6 +628,14 @@
 			regulator-min-microvolt = <2703360>;
 			regulator-max-microvolt = <3302400>;
 			regulator-initial-mode = <2>;
+		};
+		/* BOB: live 4.19 FDT rpmh-regulator-bobc1 (phandle 0x1c9),
+		 * 3.008-3.96V; feeds WCD9385 vdd-mic-bias and VA macro micb. */
+		vreg_bob: bob {
+			regulator-name = "vreg_bob";
+			regulator-min-microvolt = <3008000>;
+			regulator-max-microvolt = <3960000>;
+			regulator-initial-mode = <3>;
 		};
 	};
 };
