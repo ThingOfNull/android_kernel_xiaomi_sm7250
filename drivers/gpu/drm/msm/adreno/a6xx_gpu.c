@@ -2005,7 +2005,16 @@ static void a6xx_recover(struct msm_gpu *gpu)
 
 		DRM_DEV_ERROR(&gpu->pdev->dev,
 			      "recover: runtime suspend did not happen, forcing GMU cold restart\n");
-		gmu->hung = true;
+		/*
+		 * Do not force gmu->hung here: on SM7250 a6xx_gmu_force_off()
+		 * followed by the GMU clock disable hard-locks the CPU
+		 * (vg_coldcycle mode 2, run g15), while the graceful
+		 * a6xx_gmu_shutdown() + cold boot works (mode 1, run g14).
+		 * a6xx_gmu_shutdown() still falls back to force_off itself
+		 * if the GMU does not respond.  gmu->hung stays set when the
+		 * GMU fault IRQ fired.
+		 */
+		DRM_DEV_ERROR(&gpu->pdev->dev, "recover: gmu->hung=%d\n", gmu->hung);
 		msm_perfcntr_suspend(gpu);
 		ret = gpu->funcs->pm_suspend(gpu);
 		/* GMU is unclocked/unpowered here: do not touch its registers */
