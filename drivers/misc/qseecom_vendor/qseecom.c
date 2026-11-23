@@ -3939,6 +3939,16 @@ static int __qseecom_send_cmd(struct qseecom_dev_handle *data,
 	if (ret) {
 		pr_err("scm_call() failed with err: %d (app_id = %d)\n",
 					ret, data->client.app_id);
+		/* VGFP: fingerprint TA (gfmonet) send_cmd -22 diagnosis */
+		pr_err("VGFP: app=%s arch=%u qsee_ver=0x%x sb_phys=%pa sb_len=%u req_len=%u rsp_len=%u wl=%d legacy=%d phys_adr=%d req_ptr=0x%llx rsp_ptr=0x%llx sgl=%pa\n",
+			data->client.app_name, data->client.app_arch,
+			qseecom.qsee_version, &data->client.sb_phys,
+			data->client.sb_length, req->cmd_req_len,
+			req->resp_len, qseecom.whitelist_support,
+			data->use_legacy_cmd, is_phys_adr,
+			(unsigned long long)send_data_req_64bit.req_ptr,
+			(unsigned long long)send_data_req_64bit.rsp_ptr,
+			&data->sglistinfo_shm.paddr);
 		goto exit;
 	}
 
