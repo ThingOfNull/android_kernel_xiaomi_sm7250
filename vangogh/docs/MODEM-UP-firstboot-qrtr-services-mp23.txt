@@ -1,0 +1,57 @@
+       43       2       18    0     1 Subsystem control service
+       66       1      180    0     2 Service registry notification service
+       15       1        0    0    17 Test service
+    65508       1        0    0    18 <unknown>
+       51       1        2    0    19 CoreSight remote tracing service
+       21       1        0    0    20 Modem embedded file system service
+       51       1       11    0    21 CoreSight remote tracing service
+       24       1        0    0    22 Thermal mitigation device service
+       22       1       16    0    24 Time service
+       23       1        0    0    25 Thermal sensors service
+       36       1        0    0    26 Persistent device configuration service
+       49       1        2    0    27 IPA control service
+       17       1        0    0    33 Specific absorption rate service
+     4098       0        0    0    34 <unknown>
+       34       1        0    0    36 Coexistence service
+       41       1        1    0    44 RF radiated performance enhancement service
+       55       1        2    0    46 QMI-SLIM service
+       85       1        0    0    48 <unknown>
+       76       1        0    0    49 SSGCCS service
+      228       1        0    0    50 <unknown>
+       50       1        0    0    53 UIMRMT service
+        9       2        0    0    55 Voice service
+        3       1        0    0    56 Network Access Service
+       12       1        0    0    57 Phonebook Management service
+       10       2        0    0    58 Card Application Toolkit service (v2)
+       47       1        0    0    59 Data Port Mapper service
+       11       1        0    0    60 User Identity Module service
+        1       1        0    0    62 Wireless Data Service
+        4       1        0    0    63 Quality Of Service service
+       26       1        0    0    64 Wireless data administrative service
+        8       1        0    0    65 AT service
+       77       1        0    0    67 IMS QMI Priv service
+       42       1        0    0    69 Data system determination service
+        2       1        0    0    70 Device Management Service
+        5       1        0    0    73 Wireless Messaging Service
+       48       1        0    0    74 QMI DFS service
+       68       1        0    0    75 <unknown>
+       73       1        0    0    76 <unknown>
+       78       1        0    0    77 <unknown>
+       29       1        0    0    78 Circuit switched videotelephony service
+        7       1        0    0    79 Authentication service
+       75       1        0    0    80 QDMA service
+       74       1        0    0    81 <unknown>
+       33       1        0    0    82 IMS application service
+       18       1        0    0    84 IMS settings service
+       16       2        0    0    87 Location service (~ PDS v2)
+       51       1        3    0    94 CoreSight remote tracing service
+       69       1        0    0    95 ATH10k WLAN firmware service
+       71       1        0    0    96 UIMHTTP service
+       14       1        0    1    14 Remote file system service
+       49       1        1    1 16385 IPA control service
+     4096       1        0    1 16389 TFTP
+       64       1        1    1 16390 Service registry locator service
+      770       1        0    1 16399 IMS data service
+     5004       1        0    1 16432 <unknown>
+     5004       2        0    1 16434 <unknown>
+       40       1        0    1 16451 IMS RTP service
