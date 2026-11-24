@@ -518,6 +518,13 @@ static struct clk_rcg2 camcc_camnoc_axi_clk_src = {
 		.name = "camcc_camnoc_axi_clk_src",
 		.parent_data = camcc_parent_data_0,
 		.num_parents = ARRAY_SIZE(camcc_parent_data_0),
+		/*
+		 * Match the other RCGs in this driver (and sm8250): without
+		 * CLK_SET_RATE_PARENT the parent PLL is never enabled/rated, so
+		 * clk_get_rate() stays 0 and camss vfe_check_clock_rates() fails
+		 * with -EBUSY on the second vfe_get() of a pipeline power-up.
+		 */
+		.flags = CLK_SET_RATE_PARENT,
 		.ops = &clk_rcg2_shared_ops,
 	},
 };
