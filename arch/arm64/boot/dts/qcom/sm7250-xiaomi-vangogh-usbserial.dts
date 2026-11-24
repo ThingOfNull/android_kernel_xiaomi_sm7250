@@ -1091,3 +1091,11 @@
 		};
 	};
 };
+
+/* CS35L41 speaker amp: SEC_MI2S_RX carries one data line (SD0). */
+&q6afedai {
+	dai@18 {
+		reg = <SECONDARY_MI2S_RX>;
+		qcom,sd-lines = <0>;
+	};
+};

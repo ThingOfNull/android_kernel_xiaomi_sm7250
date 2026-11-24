@@ -11,6 +11,7 @@
 #include <linux/soundwire/sdw.h>
 #include <sound/jack.h>
 #include <linux/input-event-codes.h>
+#include <sound/cs35l41.h>
 #include "qdsp6/q6afe.h"
 #include "common.h"
 #include "usb_offload_utils.h"
@@ -95,6 +96,17 @@ static int sm8250_snd_startup(struct snd_pcm_substream *substream)
 			MI2S_BCLK_RATE, SNDRV_PCM_STREAM_PLAYBACK);
 		snd_soc_dai_set_fmt(cpu_dai, fmt);
 		snd_soc_dai_set_fmt(codec_dai, codec_dai_fmt);
+		/*
+		 * CS35L41 runs its PLL from the I2S bit clock; without a
+		 * reference it never reports power-up done (-ETIMEDOUT).
+		 */
+		if (!strcmp(codec_dai->driver->name, "cs35l41-pcm")) {
+			snd_soc_component_set_sysclk(codec_dai->component,
+				CS35L41_CLKID_SCLK, 0, MI2S_BCLK_RATE,
+				SND_SOC_CLOCK_IN);
+			snd_soc_dai_set_sysclk(codec_dai, 0, MI2S_BCLK_RATE,
+				SND_SOC_CLOCK_IN);
+		}
 		break;
 	case TERTIARY_MI2S_RX:
 		codec_dai_fmt |= SND_SOC_DAIFMT_NB_NF | SND_SOC_DAIFMT_I2S;
