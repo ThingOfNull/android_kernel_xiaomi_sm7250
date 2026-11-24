@@ -118,6 +118,21 @@ config SND_SOC_QDSP6_PRM
 	tristate
 	select SND_SOC_QDSP6_PRM_LPASS_CLOCKS
 
+config SND_SOC_QDSP6_Q6VOICE_DAI
+	tristate
+
+config SND_SOC_QDSP6_Q6VOICE
+	tristate "QDSP6 Q6Voice audio driver"
+	depends on SND_SOC_QDSP6
+	select SND_SOC_QDSP6_Q6VOICE_DAI
+	help
+	  Support for the ADSP Multi-Mode Voice (MVM), Core Voice Stream
+	  (CVS) and Core Voice Processor (CVP) services used for voice
+	  call audio on APR-based platforms.
+
+	  The voice session is started from userspace by opening the
+	  voice PCM; this is a bring-up driver, not a full call stack.
+
 config SND_SOC_QCOM_OFFLOAD_UTILS
 	tristate
 
