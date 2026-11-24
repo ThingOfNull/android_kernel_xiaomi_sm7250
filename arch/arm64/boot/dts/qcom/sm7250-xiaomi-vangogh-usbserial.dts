@@ -108,6 +108,10 @@
 		compatible = "qcom,sm7250-sndcard";
 		model = "Xiaomi Mi 10 Lite Zoom (Vangogh) WCD9385";
 
+		/* Secondary MI2S pins for the CS35L41 speaker amp. */
+		pinctrl-names = "default";
+		pinctrl-0 = <&sec_mi2s_active>;
+
 		audio-routing =
 			"AMIC1", "MIC BIAS1",
 			"AMIC2", "MIC BIAS2",
@@ -196,6 +200,42 @@
 				sound-dai = <&q6routing>;
 			};
 		};
+
+		/*
+		 * Cirrus CS35L41 speaker amp on the secondary MI2S.  The vendor
+		 * 4.19 mixer paths (device/xiaomi/vangogh/audio/
+		 * mixer_paths_overlay_static.xml, path "speaker") drive
+		 * SEC_MI2S_RX with Channels = One, so the amp sits on MI2S
+		 * data0.  The q6routing platform makes this a DPCM backend, so
+		 * sm8250_snd_startup() programs the SEC MI2S bit clock and the
+		 * codec format.
+		 */
+		sec-mi2s-dai-link {
+			link-name = "Secondary MI2S Playback";
+			cpu {
+				sound-dai = <&q6afedai SECONDARY_MI2S_RX>;
+			};
+			codec {
+				sound-dai = <&cs35l41 0>;
+			};
+			platform {
+				sound-dai = <&q6routing>;
+			};
+		};
+	};
+
+	/*
+	 * The vendor 4.19 DTS has no supply phandles for the amp and the
+	 * 7.3 cs35l41 driver requires both VA and VP.  Model the always-on
+	 * board rail as a fixed regulator; voltage is nominal (no schematic
+	 * was available, value unverified on hardware).
+	 */
+	spk_amp_vdd: regulator-spk-amp {
+		compatible = "regulator-fixed";
+		regulator-name = "spk_amp_vdd";
+		regulator-min-microvolt = <3700000>;
+		regulator-max-microvolt = <3700000>;
+		regulator-always-on;
 	};
 };
 
@@ -296,6 +336,32 @@
 		pins = "gpio4";
 		function = "gpio";
 		drive-strength = <16>;
+		bias-disable;
+	};
+
+	/* SE8 I2C (gpio49/50, qup12) for the CS35L41; 4.19
+	 * qupv3_se8_i2c_active. */
+	qup_i2c8_default: qup-i2c8-default-state {
+		pins = "gpio49", "gpio50";
+		function = "qup12";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* 4.19 cs35l41_int_speaker: gpio65, pull-up, input. */
+	cs35l41_irq: cs35l41-irq-state {
+		pins = "gpio65";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-pull-up;
+		input-enable;
+	};
+
+	/* 4.19 sec_i2s_{sck,ws,data0,data1}_active: gpio70/71/72/74. */
+	sec_mi2s_active: sec-mi2s-active-state {
+		pins = "gpio70", "gpio71", "gpio72", "gpio74";
+		function = "sec_mi2s";
+		drive-strength = <8>;
 		bias-disable;
 	};
 };
@@ -572,7 +638,38 @@
 &i2c3 { /delete-property/ pinctrl-0; };
 &i2c6 { /delete-property/ pinctrl-0; };
 &i2c7 { /delete-property/ pinctrl-0; };
-&i2c8 { /delete-property/ pinctrl-0; status = "disabled"; };
+&i2c8 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&qup_i2c8_default>;
+	status = "okay";
+
+	/*
+	 * Cirrus CS35L41 speaker amp.  Wiring from the live 4.19 FDT
+	 * (logs/fdt-4.19-live.dtb, i2c@988000/cs35l41@40) and the vendor
+	 * 4.19 DTS: QUPv3 SE8, address 0x40, RESET_N on gpio58,
+	 * INT on gpio65 (active low, pull-up).  Boost/ASP settings are
+	 * copied from the vendor node; gpio-config2 becomes the 7.3
+	 * cirrus,gpio2-* properties.
+	 */
+	cs35l41: speaker-amp@40 {
+		compatible = "cirrus,cs35l41";
+		reg = <0x40>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <65 IRQ_TYPE_LEVEL_LOW>;
+		reset-gpios = <&tlmm 58 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "default";
+		pinctrl-0 = <&cs35l41_irq>;
+		VA-supply = <&spk_amp_vdd>;
+		VP-supply = <&spk_amp_vdd>;
+		cirrus,boost-peak-milliamp = <4500>;
+		cirrus,boost-ind-nanohenry = <1000>;
+		cirrus,boost-cap-microfarad = <15>;
+		cirrus,asp-sdout-hiz = <1>;
+		cirrus,gpio2-src-select = <4>;
+		cirrus,gpio2-output-enable;
+		#sound-dai-cells = <1>;
+	};
+};
 /*
  * PM8008 camera PMIC on QUPv3 SE9.  Supplies follow the 4.19 vangogh
  * overrides: L1P/L2P from S8C, L3P/L4P and L5P from L9C, L6P from S5A,
