@@ -757,7 +757,7 @@
 	status = "okay";
 
 	bluetooth: bluetooth {
-		compatible = "qcom,wcn3990-bt";
+		compatible = "qcom,wcn3991-bt";
 		vddio-supply = <&vreg_s4a_1p8>;
 		vddxo-supply = <&vreg_l14a_1p8>;
 		vddrf-supply = <&vreg_l2c_1p3>;
