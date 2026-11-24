@@ -3,6 +3,7 @@
 
 #include <linux/acpi.h>
 #include <linux/clk.h>
+#include <linux/clk-provider.h>
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
@@ -1752,6 +1753,26 @@ static void ov8856_diag_bus(struct ov8856 *ov8856, struct i2c_client *client)
 		ret = ov8856_diag_read16(client->adapter, client->addr, 0x300a, b, 3);
 		dev_info(dev, "DIAG reset-restored @0x%02x ret=%d id=%02x%02x%02x\n",
 			 client->addr, ret, b[0], b[1], b[2]);
+	}
+	{
+		/* E1: full 7-bit address scan on this CCI bus (1-byte read of reg 0x0000). */
+		int a, i;
+
+		for (a = 0x08; a < 0x78; a++) {
+			ret = ov8856_diag_read16(client->adapter, a, 0x0000, b, 1);
+			if (ret >= 0)
+				dev_info(dev, "DIAG scan: ACK @0x%02x\n", a);
+		}
+		dev_info(dev, "DIAG scan done\n");
+		/* E2: real enable state / voltage of each sensor rail. */
+		for (i = 0; i < ARRAY_SIZE(ov8856->supplies); i++)
+			dev_info(dev, "DIAG rail %s enabled=%d uV=%d mode=%u\n",
+				 ov8856->supplies[i].supply,
+				 regulator_is_enabled(ov8856->supplies[i].consumer),
+				 regulator_get_voltage(ov8856->supplies[i].consumer),
+				 regulator_get_mode(ov8856->supplies[i].consumer));
+		dev_info(dev, "DIAG xvclk rate=%lu enabled=%d\n",
+			 clk_get_rate(ov8856->xvclk), __clk_is_enabled(ov8856->xvclk));
 	}
 	dev_info(dev, "DIAG holding power 30s for pinmux/clk inspection\n");
 	msleep(30000);
