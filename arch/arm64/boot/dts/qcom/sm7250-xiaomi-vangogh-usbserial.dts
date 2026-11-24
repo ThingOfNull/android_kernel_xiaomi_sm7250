@@ -5,6 +5,7 @@
 #include <dt-bindings/media/video-interfaces.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/sound/qcom,q6afe.h>
+#include <dt-bindings/sound/qcom,q6voice.h>
 #include <dt-bindings/spmi/spmi.h>
 
 #include "sm7250.dtsi"
@@ -220,6 +221,19 @@
 			};
 			platform {
 				sound-dai = <&q6routing>;
+			};
+		};
+
+		/*
+		 * Voice call front end (vendor "voicemmode1-call"): opening this
+		 * PCM starts an MVM/CVP session on the ADSP.  The RX/TX AFE
+		 * ports are picked with the q6voice-dai mixer controls, see
+		 * VOICE-Q6VOICE-PORT.md.
+		 */
+		voicemmode1-dai-link {
+			link-name = "VoiceMMode1";
+			cpu {
+				sound-dai = <&q6voicedai VOICEMMODE1>;
 			};
 		};
 	};
@@ -1265,4 +1279,26 @@
 		reg = <SECONDARY_MI2S_RX>;
 		qcom,sd-lines = <0>;
 	};
+};
+
+/*
+ * Voice call path (MVM/CVS/CVP).  Only VOICEMMODE1 (VoLTE) is exposed for
+ * now; the dai@1 node documents which voice path this DAI carries.
+ */
+&q6voicedai {
+	dai@1 {
+		reg = <VOICEMMODE1>;
+	};
+};
+
+&q6mvm {
+	status = "okay";
+};
+
+&q6cvs {
+	status = "okay";
+};
+
+&q6cvp {
+	status = "okay";
 };
