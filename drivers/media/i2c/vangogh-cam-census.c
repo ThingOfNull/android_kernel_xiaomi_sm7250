@@ -33,9 +33,12 @@
 #include <linux/delay.h>
 #include <linux/gpio/consumer.h>
 #include <linux/i2c.h>
+#include <linux/io.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/of_address.h>
 #include <linux/platform_device.h>
+#include <linux/pm_runtime.h>
 #include <linux/property.h>
 #include <linux/regulator/consumer.h>
 
@@ -50,9 +53,35 @@
 #define CENSUS_SCAN_FIRST	0x08
 #define CENSUS_SCAN_LAST	0x77
 
+/* CAMCC (sm7250.dtsi clock-controller@ad00000).  Offsets from
+ * drivers/clk/qcom/camcc-sm7250.c: camcc_mclkN_clk_src.cmd_rcgr points at
+ * CMD_RCGR (CFG = +0x4, M = +0x8, N = +0xc, D = +0x10) and
+ * camcc_mclkN_clk.halt_reg at CBCR (bit31 CLK_OFF, bit0 CLK_ENABLE). */
+#define CENSUS_CAMCC_COMPAT	"qcom,sm7250-camcc"
+#define CENSUS_CAMCC_MCLK0_CMD	0x5004
+#define CENSUS_CAMCC_MCLK0_CBCR	0x501c
+#define CENSUS_CAMCC_MCLK_STRIDE 0x20
+#define CENSUS_CAMCC_NMCLK	5
+
+/* TLMM: gpio n registers at base + tile + n*0x1000, GPIO_IN_OUT at +0x4
+ * (bit0 IN).  lito TLMM is 4-tile (NORTH 0 / SOUTH 0x100000 / WEST 0x500000
+ * / EAST 0x900000); pinctrl-sm7250.c assigns gpio13..16 and gpio30 to EAST,
+ * so reading tile 0 just returns zeros. */
+#define CENSUS_TLMM_PHYS	0x0f000000
+#define CENSUS_TLMM_SPAN	0x01000000
+#define CENSUS_TLMM_EAST	0x900000
+#define CENSUS_TLMM_IO_OFF(pin)	(CENSUS_TLMM_EAST + 0x4 + 0x1000 * (pin))
+#define CENSUS_TLMM_SAMPLES	100000
+
 static int hold_ms = CENSUS_DEFAULT_HOLD_MS;
 module_param(hold_ms, int, 0644);
 MODULE_PARM_DESC(hold_ms, "Milliseconds to keep all rails/MCLKs on after the scan");
+
+/* 0 = leave camcc_titan_top_gdsc alone (baseline census), 1 = runtime-resume
+ * the census device so its DT power-domain (TITAN_TOP_GDSC) is powered. */
+static bool gdsc_on;
+module_param(gdsc_on, bool, 0644);
+MODULE_PARM_DESC(gdsc_on, "Power on the camcc titan top GDSC before enabling MCLKs");
 
 struct census_rail {
 	const char *name;
@@ -69,7 +98,97 @@ struct census {
 	int nresets;
 	int hold_ms;
 	int adapters;
+	void __iomem *camcc;
+	void __iomem *tlmm;
 };
+
+static void census_map_regs(struct census *c)
+{
+	struct device_node *np;
+
+	np = of_find_compatible_node(NULL, NULL, CENSUS_CAMCC_COMPAT);
+	if (np) {
+		c->camcc = of_iomap(np, 0);
+		of_node_put(np);
+	}
+	if (!c->camcc)
+		dev_warn(c->dev, "CENSUS camcc ioremap failed\n");
+
+	c->tlmm = ioremap(CENSUS_TLMM_PHYS, CENSUS_TLMM_SPAN);
+	if (!c->tlmm)
+		dev_warn(c->dev, "CENSUS tlmm ioremap failed\n");
+}
+
+static void census_unmap_regs(struct census *c)
+{
+	if (c->camcc)
+		iounmap(c->camcc);
+	if (c->tlmm)
+		iounmap(c->tlmm);
+	c->camcc = NULL;
+	c->tlmm = NULL;
+}
+
+/* Raw CAMCC state: prove the MCLK branches are enabled and their RCGs are
+ * running, which is the only software-visible evidence of MCLK activity. */
+static void census_dump_camcc(struct census *c)
+{
+	int i;
+
+	if (!c->camcc)
+		return;
+
+	for (i = 0; i < CENSUS_CAMCC_NMCLK; i++) {
+		unsigned int cmd = CENSUS_CAMCC_MCLK0_CMD + i * CENSUS_CAMCC_MCLK_STRIDE;
+		unsigned int cbcr_off = CENSUS_CAMCC_MCLK0_CBCR + i * CENSUS_CAMCC_MCLK_STRIDE;
+		u32 cmd_v = readl(c->camcc + cmd);
+		u32 cfg = readl(c->camcc + cmd + 0x4);
+		u32 m = readl(c->camcc + cmd + 0x8);
+		u32 n = readl(c->camcc + cmd + 0xc);
+		u32 d = readl(c->camcc + cmd + 0x10);
+		u32 cbcr = readl(c->camcc + cbcr_off);
+
+		dev_info(c->dev,
+			 "CENSUS camcc mclk%d cmd@0x%04x=0x%08x UPDATE=%d ROOT_OFF=%d\n",
+			 i, cmd, cmd_v, !!(cmd_v & BIT(0)), !!(cmd_v & BIT(31)));
+		dev_info(c->dev,
+			 "CENSUS camcc mclk%d cfg@0x%04x=0x%08x SRC_SEL=0x%x SRC_DIV=%u MODE=%u\n",
+			 i, cmd + 0x4, cfg, (cfg >> 8) & 0x7, cfg & 0xff,
+			 (cfg >> 12) & 0x3);
+		dev_info(c->dev,
+			 "CENSUS camcc mclk%d mnd m@0x%04x=0x%08x n@0x%04x=0x%08x d@0x%04x=0x%08x\n",
+			 i, cmd + 0x8, m, cmd + 0xc, n, cmd + 0x10, d);
+		dev_info(c->dev,
+			 "CENSUS camcc mclk%d cbcr@0x%04x=0x%08x CLK_OFF=%d CLK_ENABLE=%d\n",
+			 i, cbcr_off, cbcr, !!(cbcr & BIT(31)), !!(cbcr & BIT(0)));
+	}
+}
+
+/* Sample GPIO_IN_OUT on the MCLK pads (13..16) and on gpio30 (OV8856 reset
+ * high) to see whether anything is actually toggling at the pad. */
+static void census_sample_tlmm(struct census *c, const char *when)
+{
+	static const unsigned int pins[] = { 13, 14, 15, 16, 30 };
+	unsigned int p;
+	int i;
+
+	if (!c->tlmm)
+		return;
+
+	for (p = 0; p < ARRAY_SIZE(pins); p++) {
+		unsigned int off = CENSUS_TLMM_IO_OFF(pins[p]);
+		void __iomem *reg = c->tlmm + off;
+		u32 ones = 0, v = 0;
+
+		for (i = 0; i < CENSUS_TLMM_SAMPLES; i++) {
+			v = readl(reg);
+			ones += v & BIT(0);
+		}
+		dev_info(c->dev,
+			 "CENSUS tlmm[%s] gpio%u io@0x%05x ones=%u/%u last=0x%08x\n",
+			 when, pins[p], off, ones, CENSUS_TLMM_SAMPLES, v);
+	}
+}
 
 /* Same 16-bit register address, several vendors' chip-ID conventions. */
 static const struct {
@@ -413,6 +532,9 @@ static int census_run(struct census *c)
 		dev_info(dev, "CENSUS clk %s enabled rate=%lu Hz\n",
 			 c->clks[i].id ?: "?", clk_get_rate(c->clks[i].clk));
 
+	census_dump_camcc(c);
+	census_sample_tlmm(c, "prereset");
+
 	/* 3. Reset: assert, hold, release, settle. */
 	if (c->nresets) {
 		for (i = 0; i < c->nresets; i++)
@@ -428,6 +550,7 @@ static int census_run(struct census *c)
 		dev_warn(dev, "no reset-gpios, sensors may stay in reset\n");
 	}
 	msleep(CENSUS_RESET_SETTLE_MS);
+	census_sample_tlmm(c, "postreset");
 
 	/* 4. Census both CCI controllers, every master. */
 	i2c_for_each_dev(c, census_adapter_iter);
@@ -485,10 +608,34 @@ static int census_probe(struct platform_device *pdev)
 	if (ret)
 		return ret;
 
+	platform_set_drvdata(pdev, c);
+	census_map_regs(c);
+
+	/* camcc_titan_top_gdsc gates the CAMCC clock tree; nothing powers it
+	 * unless a consumer runtime-resumes (the 4.19 DT wires cam_clk to it
+	 * for every sensor).  Opt-in so the baseline census keeps it off. */
+	if (gdsc_on) {
+		pm_runtime_enable(&pdev->dev);
+		ret = pm_runtime_get_sync(&pdev->dev);
+		dev_info(&pdev->dev, "CENSUS titan gdsc runtime_get rc=%d\n", ret);
+	}
+
 	dev_info(&pdev->dev, "CENSUS start: %d rails, %d clocks, %d resets\n",
 		 c->nrails, c->nclks, c->nresets);
 
 	return census_run(c);
+}
+
+static void census_remove(struct platform_device *pdev)
+{
+	struct census *c = platform_get_drvdata(pdev);
+
+	if (c)
+		census_unmap_regs(c);
+	if (gdsc_on) {
+		pm_runtime_put_sync(&pdev->dev);
+		pm_runtime_disable(&pdev->dev);
+	}
 }
 
 static const struct of_device_id census_of_match[] = {
@@ -499,6 +646,7 @@ MODULE_DEVICE_TABLE(of, census_of_match);
 
 static struct platform_driver census_driver = {
 	.probe = census_probe,
+	.remove = census_remove,
 	.driver = {
 		.name = "vangogh-cam-census",
 		.of_match_table = census_of_match,
