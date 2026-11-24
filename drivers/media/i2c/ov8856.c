@@ -1644,8 +1644,11 @@ static int ov8856_read_reg(struct ov8856 *ov8856, u16 reg, u16 len, u32 *val)
 	msgs[1].buf = &data_buf[4 - len];
 
 	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
-	if (ret != ARRAY_SIZE(msgs))
+	if (ret != ARRAY_SIZE(msgs)) {
+		dev_info(&client->dev, "DIAG read reg %#x failed ret=%d\n",
+			 reg, ret);
 		return -EIO;
+	}
 
 	*val = get_unaligned_be32(data_buf);
 
@@ -2103,8 +2106,22 @@ static int ov8856_power_on(struct device *dev)
 		goto disable_clk;
 	}
 
+	{
+		int di;
+		for (di = 0; di < ARRAY_SIZE(ov8856_supply_names); di++)
+			dev_info(dev, "DIAG supply %s = %d uV\n",
+				 ov8856_supply_names[di],
+				 regulator_get_voltage(ov8856->supplies[di].consumer));
+		dev_info(dev, "DIAG xvclk rate=%lu Hz\n",
+			 clk_get_rate(ov8856->xvclk));
+		dev_info(dev, "DIAG reset gpio=%d\n",
+			 ov8856->reset_gpio ? gpiod_get_value_cansleep(ov8856->reset_gpio) : -1);
+	}
+
 	gpiod_set_value_cansleep(ov8856->reset_gpio, 0);
-	usleep_range(1500, 1800);
+	usleep_range(20000, 20100);	/* DIAG: 1.5ms -> 20ms */
+	dev_info(dev, "DIAG post-reset gpio=%d\n",
+		 ov8856->reset_gpio ? gpiod_get_value_cansleep(ov8856->reset_gpio) : -1);
 
 	return 0;
 
