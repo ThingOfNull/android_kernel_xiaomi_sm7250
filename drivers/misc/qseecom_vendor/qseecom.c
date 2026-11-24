@@ -32,6 +32,7 @@
 #include <linux/scatterlist.h>
 #include <linux/regulator/consumer.h>
 #include <linux/dma-mapping.h>
+#include <linux/dma-map-ops.h>
 #include "scm_compat.h"
 #include "qseecomi.h"
 #include <asm/cacheflush.h>
@@ -444,6 +445,90 @@ static int vg_whitelist = -1;
 module_param_named(vg_whitelist, vg_whitelist, int, 0644);
 MODULE_PARM_DESC(vg_whitelist,
 	"V73: force whitelist listener response variant (-1 auto, 0 off, 1 on)");
+
+/*
+ * Fingerprint TA (gfmonet, ELFCLASS32) diagnostics.
+ *
+ * The HAL reports "QSEE TEE execute command failed." even though TZ returns
+ * success and no qseecom error is logged, i.e. the TA itself answers with a
+ * nonzero status.  Dump the cmd/resp buffers handed to TZ (before/after the
+ * ion patch), the patched addresses, the sglistinfo (whitelist) table and the
+ * payload buffer contents, so one device run shows what the TA really gets.
+ * vg_fp_no_whitelist32 forces the legacy (non-whitelist) SCM command id for
+ * 32-bit TAs to test whether TZ's whitelist mapping is what breaks the TA.
+ */
+static int vg_fp_diag = 1;
+module_param_named(vg_fp_diag, vg_fp_diag, int, 0644);
+MODULE_PARM_DESC(vg_fp_diag, "V73: dump 32-bit TA modfd cmd/resp (0/1)");
+static int vg_fp_no_whitelist32;
+module_param_named(vg_fp_no_whitelist32, vg_fp_no_whitelist32, int, 0644);
+MODULE_PARM_DESC(vg_fp_no_whitelist32,
+	"V73: force legacy send id for ELFCLASS32 TAs (0/1)");
+/*
+ * The Goodix HAL keeps its 64-byte command/response in the client shared
+ * buffer handed out by QSEECOM_IOCTL_SET_SB_MEM_PARAM and initialises only a
+ * few words of it, so any leftover bytes (notably the status word at +0x1c)
+ * are taken verbatim from the mapped ion buffer.  Clear the buffer right
+ * after it is mapped to test whether stale content from the recycled tzmem
+ * pool is what makes the TA answer with a nonzero status.
+ */
+static int vg_fp_zero_sb = 1;
+module_param_named(vg_fp_zero_sb, vg_fp_zero_sb, int, 0644);
+MODULE_PARM_DESC(vg_fp_zero_sb,
+	"V73: zero the client shared buffer when it is mapped (0/1)");
+static int vg_fp_dump_left = 200;
+
+static u32 vg_rd32(const void *base, u32 off)
+{
+	u32 v;
+
+	memcpy(&v, (const u8 *)base + off, sizeof(v));
+	return v;
+}
+
+static void vg_dump_words(const char *tag, const void *buf, u32 len)
+{
+	u32 off;
+
+	for (off = 0; off + 16 <= len; off += 16)
+		pr_err("VGFP %s+0x%02x: %08x %08x %08x %08x\n", tag, off,
+		       vg_rd32(buf, off), vg_rd32(buf, off + 4),
+		       vg_rd32(buf, off + 8), vg_rd32(buf, off + 12));
+}
+
+static void vg_fp_dump_payload(int fd)
+{
+	struct iosys_map map = IOSYS_MAP_INIT_VADDR(NULL);
+	struct dma_buf *dmabuf;
+	void *va;
+	int ret;
+
+	if (fd <= 0)
+		return;
+
+	dmabuf = dma_buf_get(fd);
+	if (IS_ERR_OR_NULL(dmabuf))
+		return;
+
+	ret = dma_buf_vmap(dmabuf, &map);
+	if (ret) {
+		pr_err("VGFP ifd fd=%d size=%zu vmap=%d\n", fd,
+		       dmabuf->size, ret);
+	} else if (!map.vaddr) {
+		pr_err("VGFP ifd fd=%d size=%zu vmap returned no vaddr\n",
+		       fd, dmabuf->size);
+		dma_buf_vunmap(dmabuf, &map);
+	} else {
+		va = map.vaddr;
+		pr_err("VGFP ifd fd=%d size=%zu data: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+		       fd, dmabuf->size,
+		       vg_rd32(va, 0), vg_rd32(va, 4), vg_rd32(va, 8),
+		       vg_rd32(va, 12), vg_rd32(va, 16), vg_rd32(va, 20),
+		       vg_rd32(va, 24), vg_rd32(va, 28));
+		dma_buf_vunmap(dmabuf, &map);
+	}
+	dma_buf_put(dmabuf);
+}
 
 struct qseecom_dev_handle {
 	enum qseecom_client_handle_type type;
@@ -2161,6 +2246,14 @@ static int qseecom_set_client_mem_param(struct qseecom_dev_handle *data,
 	}
 	data->client.sb_length = req.sb_len;
 	data->client.user_virt_sb_base = (uintptr_t)req.virt_sb_base;
+
+	if (vg_fp_zero_sb) {
+		memset((void *)data->client.sb_virt, 0, data->client.sb_length);
+		pr_err("VGFP zero_sb: app=%s cleared %zu at sb_virt=%px sb_phys=0x%llx coherent=%d\n",
+		       data->client.app_name, data->client.sb_length,
+		       data->client.sb_virt, (u64)data->client.sb_phys,
+		       dev_is_dma_coherent(qseecom.dev));
+	}
 
 	return ret;
 exit:
@@ -3917,10 +4010,20 @@ static int __qseecom_send_cmd(struct qseecom_dev_handle *data,
 		cmd_len = sizeof(struct qseecom_client_send_data_64bit_ireq);
 	}
 
-	if (!qseecom.whitelist_support || data->use_legacy_cmd)
+	if (!qseecom.whitelist_support || data->use_legacy_cmd ||
+	    (vg_fp_no_whitelist32 && data->client.app_arch == ELFCLASS32))
 		*(uint32_t *)cmd_buf = QSEOS_CLIENT_SEND_DATA_COMMAND;
 	else
 		*(uint32_t *)cmd_buf = QSEOS_CLIENT_SEND_DATA_COMMAND_WHITELIST;
+
+	if (vg_fp_diag && data->client.app_arch == ELFCLASS32)
+		pr_err("VGFP send: app=%s cmd_id=0x%x wl=%d legacy=%d no_wl32=%d req_ptr=0x%llx rsp_ptr=0x%llx tbl=0x%llx\n",
+		       data->client.app_name, *(uint32_t *)cmd_buf,
+		       qseecom.whitelist_support, data->use_legacy_cmd,
+		       vg_fp_no_whitelist32,
+		       (u64)send_data_req_64bit.req_ptr,
+		       (u64)send_data_req_64bit.rsp_ptr,
+		       (u64)data->sglistinfo_shm.paddr);
 
 	if (data->client.dmabuf) {
 		ret = qseecom_dmabuf_cache_operations(data->client.dmabuf,
@@ -4163,6 +4266,18 @@ static int __qseecom_update_cmd_buf(void *msg, bool cleanup,
 				pr_err("QSEE app arch %u is not supported\n",
 							data->client.app_arch);
 				goto err;
+			}
+			if (vg_fp_diag && !cleanup && vg_fp_dump_left > 0 &&
+			    data->type == QSEECOM_CLIENT_APP &&
+			    data->client.app_arch == ELFCLASS32) {
+				vg_fp_dump_left--;
+				pr_err("VGFP patch: app=%s i=%d fd=%d off=0x%x pa=0x%llx len=0x%x field=0x%x\n",
+				       data->client.app_name, i,
+				       req->ifd_data[i].fd,
+				       req->ifd_data[i].cmd_buf_offset,
+				       (u64)sg_dma_address(sg_ptr->sgl),
+				       sg->length, vg_rd32(field, 0));
+				vg_fp_dump_payload(req->ifd_data[i].fd);
 			}
 			len += (uint32_t)sg->length;
 		} else {
@@ -4479,6 +4594,47 @@ err:
 	return -ENOMEM;
 }
 
+static void vg_fp_dump_modfd(struct qseecom_dev_handle *data,
+			     struct qseecom_send_modfd_cmd_req *req,
+			     void *va, phys_addr_t pa)
+{
+	struct sglist_info *t = data->sglistinfo_ptr;
+
+	pr_err("VGFP modfd: app=%s id=%d arch=%u qsee=0x%x wl=%d legacy=%d coherent=%d bounce_va=%px bounce_pa=0x%llx\n",
+	       data->client.app_name, data->client.app_id,
+	       data->client.app_arch, qseecom.qsee_version,
+	       qseecom.whitelist_support, data->use_legacy_cmd,
+	       dev_is_dma_coherent(qseecom.dev), va, (u64)pa);
+	pr_err("VGFP modfd: req_len=%u rsp_len=%u sb_phys=0x%llx sb_len=%zu tbl_pa=0x%llx\n",
+	       req->cmd_req_len, req->resp_len, (u64)data->client.sb_phys,
+	       data->client.sb_length,
+	       (u64)data->sglistinfo_shm.paddr);
+	pr_err("VGFP ifd: %d/0x%x %d/0x%x %d/0x%x %d/0x%x\n",
+	       req->ifd_data[0].fd, req->ifd_data[0].cmd_buf_offset,
+	       req->ifd_data[1].fd, req->ifd_data[1].cmd_buf_offset,
+	       req->ifd_data[2].fd, req->ifd_data[2].cmd_buf_offset,
+	       req->ifd_data[3].fd, req->ifd_data[3].cmd_buf_offset);
+	pr_err("VGFP sgltbl: %08x/%08x %08x/%08x %08x/%08x %08x/%08x\n",
+	       t[0].indexAndFlags, t[0].sizeOrCount,
+	       t[1].indexAndFlags, t[1].sizeOrCount,
+	       t[2].indexAndFlags, t[2].sizeOrCount,
+	       t[3].indexAndFlags, t[3].sizeOrCount);
+	vg_dump_words("cmd>TZ", req->cmd_req_buf, req->cmd_req_len);
+	vg_dump_words("rsp>TZ", req->resp_buf, req->resp_len);
+}
+
+static void vg_fp_dump_resp(struct qseecom_send_modfd_cmd_req *req)
+{
+	vg_dump_words("rsp<TZ", req->resp_buf, req->resp_len);
+	pr_err("VGFP ta: w0=0x%x w4=0x%x token=0x%x w10=0x%x w14=0x%x w18=0x%x status@1c=0x%x w20=0x%x w24=0x%x w28=0x%x w38=0x%x w3c=0x%x\n",
+	       vg_rd32(req->resp_buf, 0x00), vg_rd32(req->resp_buf, 0x04),
+	       vg_rd32(req->resp_buf, 0x08), vg_rd32(req->resp_buf, 0x10),
+	       vg_rd32(req->resp_buf, 0x14), vg_rd32(req->resp_buf, 0x18),
+	       vg_rd32(req->resp_buf, 0x1c), vg_rd32(req->resp_buf, 0x20),
+	       vg_rd32(req->resp_buf, 0x24), vg_rd32(req->resp_buf, 0x28),
+	       vg_rd32(req->resp_buf, 0x38), vg_rd32(req->resp_buf, 0x3c));
+}
+
 static int __qseecom_send_modfd_cmd(struct qseecom_dev_handle *data,
 					void __user *argp,
 					bool is_64bit_addr)
@@ -4546,13 +4702,30 @@ static int __qseecom_send_modfd_cmd(struct qseecom_dev_handle *data,
 	memcpy(req.cmd_req_buf, origin_req_buf_kvirt, req.cmd_req_len);
 	memcpy(req.resp_buf, origin_rsp_buf_kvirt, req.resp_len);
 
+	if (vg_fp_diag && data->client.app_arch == ELFCLASS32) {
+		pr_err("VGFP user: req_kva=%px rsp_kva=%px (req==rsp user? %d)\n",
+		       origin_req_buf_kvirt, origin_rsp_buf_kvirt,
+		       origin_req_buf_kvirt == origin_rsp_buf_kvirt);
+		vg_dump_words("req_user_pre", origin_req_buf_kvirt,
+			      req.cmd_req_len);
+		vg_dump_words("rsp_user_pre", origin_rsp_buf_kvirt,
+			      req.resp_len);
+	}
+
 	if (!is_64bit_addr) {
 		ret = __qseecom_update_cmd_buf(&req, false, data);
 		if (ret)
 			goto out;
+		if (vg_fp_diag && data->client.app_arch == ELFCLASS32) {
+			vg_dump_words("cmd_pre", req.cmd_req_buf,
+				      req.cmd_req_len);
+			vg_fp_dump_modfd(data, &req, va, pa);
+		}
 		ret = __qseecom_send_cmd(data, &send_cmd_req, true);
 		if (ret)
 			goto out;
+		if (vg_fp_diag && data->client.app_arch == ELFCLASS32)
+			vg_fp_dump_resp(&req);
 		ret = __qseecom_update_cmd_buf(&req, true, data);
 		if (ret)
 			goto out;
@@ -4571,6 +4744,16 @@ static int __qseecom_send_modfd_cmd(struct qseecom_dev_handle *data,
 	/*Copy the response back to the userspace buffer*/
 	memcpy(origin_rsp_buf_kvirt, req.resp_buf, req.resp_len);
 	memcpy(origin_req_buf_kvirt, req.cmd_req_buf, req.cmd_req_len);
+
+	if (vg_fp_diag && data->client.app_arch == ELFCLASS32) {
+		vg_dump_words("rsp_user_post", origin_rsp_buf_kvirt,
+			      req.resp_len);
+		vg_dump_words("req_user_post", origin_req_buf_kvirt,
+			      req.cmd_req_len);
+		if (req.resp_len >= 0x20)
+			pr_err("VGFP user: status@1c=%08x (HAL reads this)\n",
+			       vg_rd32(origin_rsp_buf_kvirt, 0x1c));
+	}
 
 out:
 	__qseecom_free_tzbuf(&bounce_shm);
