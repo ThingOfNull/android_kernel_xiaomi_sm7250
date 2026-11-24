@@ -713,42 +713,56 @@
 				regulator-name = "vreg_l1p_1p2";
 				regulator-min-microvolt = <1200000>;
 				regulator-max-microvolt = <1200000>;
+				/* NPM: camera rails draw >LPM limit (4.19 forced NPM via load votes) */
+				regulator-initial-mode = <2>; /* REGULATOR_MODE_NORMAL */
 			};
 
 			vreg_l2p_1p2: ldo2 {
 				regulator-name = "vreg_l2p_1p2";
 				regulator-min-microvolt = <1200000>;
 				regulator-max-microvolt = <1200000>;
+				/* NPM: camera rails draw >LPM limit (4.19 forced NPM via load votes) */
+				regulator-initial-mode = <2>; /* REGULATOR_MODE_NORMAL */
 			};
 
 			vreg_l3p_2p8: ldo3 {
 				regulator-name = "vreg_l3p_2p8";
 				regulator-min-microvolt = <2800000>;
 				regulator-max-microvolt = <2800000>;
+				/* NPM: camera rails draw >LPM limit (4.19 forced NPM via load votes) */
+				regulator-initial-mode = <2>; /* REGULATOR_MODE_NORMAL */
 			};
 
 			vreg_l4p_2p8: ldo4 {
 				regulator-name = "vreg_l4p_2p8";
 				regulator-min-microvolt = <2800000>;
 				regulator-max-microvolt = <2800000>;
+				/* NPM: camera rails draw >LPM limit (4.19 forced NPM via load votes) */
+				regulator-initial-mode = <2>; /* REGULATOR_MODE_NORMAL */
 			};
 
 			vreg_l5p_2p8: ldo5 {
 				regulator-name = "vreg_l5p_2p8";
 				regulator-min-microvolt = <2800000>;
 				regulator-max-microvolt = <2800000>;
+				/* NPM: camera rails draw >LPM limit (4.19 forced NPM via load votes) */
+				regulator-initial-mode = <2>; /* REGULATOR_MODE_NORMAL */
 			};
 
 			vreg_l6p_1p8: ldo6 {
 				regulator-name = "vreg_l6p_1p8";
 				regulator-min-microvolt = <1800000>;
 				regulator-max-microvolt = <1800000>;
+				/* NPM: camera rails draw >LPM limit (4.19 forced NPM via load votes) */
+				regulator-initial-mode = <2>; /* REGULATOR_MODE_NORMAL */
 			};
 
 			vreg_l7p_2p8: ldo7 {
 				regulator-name = "vreg_l7p_2p8";
 				regulator-min-microvolt = <2800000>;
 				regulator-max-microvolt = <2800000>;
+				/* NPM: camera rails draw >LPM limit (4.19 forced NPM via load votes) */
+				regulator-initial-mode = <2>; /* REGULATOR_MODE_NORMAL */
 			};
 		};
 	};
