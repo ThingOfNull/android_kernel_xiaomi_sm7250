@@ -758,6 +758,7 @@ static const struct regval ov16a1q_global_regs[] = {
 	{0x5d4c, 0x00},
 	{0x0305, 0xcc},
 	{0x0307, 0x00},
+	{REG_NULL, 0x00},
 };
 
 /*
