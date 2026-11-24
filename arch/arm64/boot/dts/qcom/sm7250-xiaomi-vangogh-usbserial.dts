@@ -1219,6 +1219,18 @@
 	status = "okay";
 
 	ports {
+		port@1 {
+			/* Front OV16A1Q: 4-lane D-PHY (vendor-bin laneAssign
+			 * 0x3210).  CSIPHY lane numbering follows the ov8856
+			 * baseline above (bus lanes 0..3 on the CSIPHY port). */
+			camss_csiphy1_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&ov16a1q_ep>;
+			};
+		};
+
 		port@2 {
 			camss_csiphy2_ep: endpoint {
 				clock-lanes = <7>;
@@ -1233,6 +1245,57 @@
 /* CCI0 master0/master1 carry wide, front and macro (4.19 cci-device 0). */
 &cci0 {
 	status = "okay";
+};
+
+&cci0_i2c0 {
+	/*
+	 * Front camera: OmniVision OV16A1Q, 16 MP, 4-lane.
+	 * 4.19 qcom,cam-sensor@2: cci-device 0 / cci-master 0, csiphy 1,
+	 * CAM_CC_MCLK2 19.2 MHz (tlmm gpio15), reset tlmm gpio32,
+	 * cam_vio = L6P, cam_vana = L5P, cam_v_custom1 = L2P,
+	 * cam_vdig = L9C 3.1 V.
+	 *
+	 * The driver asserts reset with a logical 0 and releases it with a
+	 * logical 1, so the line is declared ACTIVE_HIGH here (the OV
+	 * XSHUTDOWN pad is active low: logical 0 drives the pad low).
+	 */
+	ov16a1q: camera@36 {
+		compatible = "ovti,ov16a1q";
+		reg = <0x36>;
+		status = "okay";
+
+		clocks = <&camcc CAMCC_MCLK2_CLK>;
+		clock-names = "xvclk";
+		clock-frequency = <19200000>;
+
+		reset-gpios = <&tlmm 32 GPIO_ACTIVE_HIGH>;
+
+		dovdd-supply = <&vreg_l6p_1p8>;
+		avdd-supply = <&vreg_l5p_2p8>;
+		dvdd-supply = <&vreg_l2p_1p2>;
+		vdd2-supply = <&vreg_l9c_2p7>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk2_default>;
+
+		/* Required by the ported driver (Rockchip module interface);
+		 * unused by the v4l2-subdev data path. */
+		rockchip,camera-module-index = <2>;
+		rockchip,camera-module-facing = "front";
+		rockchip,camera-module-name = "vangogh-ofilm-ov16a1q";
+		rockchip,camera-module-lens-name = "default";
+
+		port {
+			ov16a1q_ep: endpoint {
+				/* Link frequency derived from vendor-bin MIPI
+				 * timing reg 0x4837 = 0x0a at 19.2 MHz MCLK
+				 * (796 MHz -> 636.8 Mpix/s, 4 lanes). */
+				link-frequencies = /bits/ 64 <796000000>;
+				data-lanes = <1 2 3 4>;
+				remote-endpoint = <&camss_csiphy1_ep>;
+			};
+		};
+	};
 };
 
 &cci1 {
