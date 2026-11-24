@@ -3609,7 +3609,7 @@ static int qg_load_battery_profile(struct qpnp_qg *chip)
 		chip->max_verify_psy = power_supply_get_by_name("batt_verify");
 #endif
 
-	chip->batt_node = of_find_node_by_name(node, "qcom,battery-data");
+	chip->batt_node = of_find_node_by_name(of_node_get(node), "qcom,battery-data");
 	if (!chip->batt_node) {
 		pr_err("Batterydata not available\n");
 		return -ENXIO;

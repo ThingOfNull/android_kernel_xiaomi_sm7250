@@ -253,7 +253,7 @@ static int qg_parse_battery_profile(struct qg_battery_data *battery)
 	const __be32 *data;
 
 	for (i = 0; i < TABLE_MAX; i++) {
-		node = of_find_node_by_name(battery->profile_node,
+		node = of_find_node_by_name(of_node_get(battery->profile_node),
 						table[i].table_name);
 		if (!node) {
 			pr_err("%s table not found\n", table[i].table_name);

@@ -90,7 +90,7 @@ static int of_batterydata_read_lut(const struct device_node *np,
 static int of_batterydata_read_sf_lut(struct device_node *data_node,
 				const char *name, struct sf_lut *lut)
 {
-	struct device_node *node = of_find_node_by_name(data_node, name);
+	struct device_node *node = of_find_node_by_name(of_node_get(data_node), name);
 	int rc;
 
 	if (!lut) {
@@ -115,7 +115,7 @@ static int of_batterydata_read_sf_lut(struct device_node *data_node,
 static int of_batterydata_read_pc_temp_ocv_lut(struct device_node *data_node,
 				const char *name, struct pc_temp_ocv_lut *lut)
 {
-	struct device_node *node = of_find_node_by_name(data_node, name);
+	struct device_node *node = of_find_node_by_name(of_node_get(data_node), name);
 	int rc;
 
 	if (!lut) {
@@ -139,7 +139,7 @@ static int of_batterydata_read_pc_temp_ocv_lut(struct device_node *data_node,
 static int of_batterydata_read_ibat_temp_acc_lut(struct device_node *data_node,
 			const char *name, struct ibat_temp_acc_lut *lut)
 {
-	struct device_node *node = of_find_node_by_name(data_node, name);
+	struct device_node *node = of_find_node_by_name(of_node_get(data_node), name);
 	int rc;
 
 	if (!lut) {
@@ -163,7 +163,7 @@ static int of_batterydata_read_ibat_temp_acc_lut(struct device_node *data_node,
 static int of_batterydata_read_single_row_lut(struct device_node *data_node,
 				const char *name, struct single_row_lut *lut)
 {
-	struct device_node *node = of_find_node_by_name(data_node, name);
+	struct device_node *node = of_find_node_by_name(of_node_get(data_node), name);
 	int rc;
 
 	if (!lut) {
