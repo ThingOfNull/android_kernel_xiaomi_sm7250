@@ -1141,6 +1141,17 @@ int smblib_get_prop_from_bms(struct smb_charger *chg,
 {
 	int rc;
 
+	/*
+	 * On vangogh the QG ("bms") power supply registers later than this
+	 * charger, so the single power_supply_get_by_name("bms") done in
+	 * smblib_init() can return NULL and the notifier event that fixes
+	 * chg->bms_psy can be lost.  Re-acquire the supply lazily so the SOC
+	 * read path recovers on its own instead of failing (-EINVAL) on every
+	 * charger IRQ until reboot.
+	 */
+	if (!chg->bms_psy)
+		chg->bms_psy = power_supply_get_by_name("bms");
+
 	if (!chg->bms_psy)
 		return -EINVAL;
 
@@ -6506,7 +6517,16 @@ static void smblib_eval_chg_termination(struct smb_charger *chg, u8 batt_status)
 	rc = smblib_get_prop_from_bms(chg,
 				POWER_SUPPLY_PROP_REAL_CAPACITY, &pval);
 	if (rc < 0) {
-		smblib_err(chg, "Couldn't read SOC value, rc=%d\n", rc);
+		/*
+		 * The BMS can still be probing when the first charger state
+		 * change IRQs arrive.  This runs for every chg-state-change
+		 * IRQ (which repeats ~50x/s while the SMB5 toggles between
+		 * fast/taper near full), so keep it quiet; the read path will
+		 * recover as soon as the "bms" supply is available.  Do not
+		 * re-arm anything here, matching the vendor 4.19 behaviour.
+		 */
+		smblib_dbg(chg, PR_INTERRUPT,
+				"BMS not ready, couldn't read SOC rc=%d\n", rc);
 		return;
 	}
 
