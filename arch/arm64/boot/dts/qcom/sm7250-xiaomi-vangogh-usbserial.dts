@@ -18,6 +18,7 @@
 
 	aliases {
 		serial0 = &uart2;
+		serial1 = &uart5;
 	};
 
 	chosen {
@@ -709,5 +710,58 @@
 		reset-gpios = <&tlmm 63 GPIO_ACTIVE_HIGH>;
 		irq-gpios = <&tlmm 121 GPIO_ACTIVE_HIGH>;
 		status = "okay";
+	};
+};
+
+/*
+ * Bluetooth: WCN3990 on QUP SE5 4-wire HS-UART (4.19 lito.dtsi:566
+ * qca,wcn3990, lito-qupv3.dtsi qupv3_se5_4uart @0x894000; pins
+ * lito-pinctrl.dtsi:161-199: gpio38 CTS, gpio39 RTS, gpio40 TX, gpio41 RX).
+ * Rails as 4.19 lito.dtsi:569-577: io=s4a 1.8 V, xo=l14a 1.8 V,
+ * rf=l2c 1.304 V, ch0=l10c 3.3 V (shared with WiFi).  No BT_EN gpio.
+ */
+&tlmm {
+	qup_uart5_cts: qup-uart5-cts-state {
+		pins = "gpio38";
+		function = "qup05";
+		drive-strength = <2>;
+		bias-bus-hold;
+	};
+
+	qup_uart5_rts: qup-uart5-rts-state {
+		pins = "gpio39";
+		function = "qup05";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	qup_uart5_tx: qup-uart5-tx-state {
+		pins = "gpio40";
+		function = "qup05";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	qup_uart5_rx: qup-uart5-rx-state {
+		pins = "gpio41";
+		function = "qup05";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+};
+
+&uart5 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&qup_uart5_cts>, <&qup_uart5_rts>,
+		    <&qup_uart5_tx>, <&qup_uart5_rx>;
+	status = "okay";
+
+	bluetooth: bluetooth {
+		compatible = "qcom,wcn3990-bt";
+		vddio-supply = <&vreg_s4a_1p8>;
+		vddxo-supply = <&vreg_l14a_1p8>;
+		vddrf-supply = <&vreg_l2c_1p3>;
+		vddch0-supply = <&vreg_l10c_3p3>;
+		max-speed = <3200000>;
 	};
 };
