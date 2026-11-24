@@ -176,6 +176,18 @@ static irqreturn_t cci_isr(int irq, void *dev)
 	if (unlikely(reset))
 		writel(reset, cci->base + CCI_RESET_CMD);
 
+	if (unlikely(val & (CCI_IRQ_STATUS_0_I2C_M0_ERROR |
+			    CCI_IRQ_STATUS_0_I2C_M1_ERROR)))
+		dev_info(cci->dev,
+			 "DIAG irq status0=%#010x m0err=%d m1err=%d m0nack=%d m1nack=%d\n",
+			 val,
+			 !!(val & CCI_IRQ_STATUS_0_I2C_M0_ERROR),
+			 !!(val & CCI_IRQ_STATUS_0_I2C_M1_ERROR),
+			 !!(val & (CCI_IRQ_STATUS_0_I2C_M0_Q0_NACK_ERR |
+				   CCI_IRQ_STATUS_0_I2C_M0_Q1_NACK_ERR)),
+			 !!(val & (CCI_IRQ_STATUS_0_I2C_M1_Q0_NACK_ERR |
+				   CCI_IRQ_STATUS_0_I2C_M1_Q1_NACK_ERR)));
+
 	if (unlikely(val & CCI_IRQ_STATUS_0_I2C_M0_ERROR)) {
 		if (val & CCI_IRQ_STATUS_0_I2C_M0_Q0_NACK_ERR ||
 			val & CCI_IRQ_STATUS_0_I2C_M0_Q1_NACK_ERR)
@@ -303,6 +315,11 @@ static int cci_run_queue(struct cci *cci, u8 master, u8 queue)
 					 CCI_TIMEOUT)) {
 		dev_err(cci->dev, "master %d queue %d timeout\n",
 			master, queue);
+		dev_info(cci->dev,
+			 "DIAG timeout wordcnt=%#x irq_raw=%#x status0=%#x\n",
+			 readl(cci->base + CCI_I2C_Mm_Qn_CUR_WORD_CNT(master, queue)),
+			 readl(cci->base + CCI_IRQ_STATUS_0),
+			 cci->master[master].status);
 		cci_reset(cci);
 		return -ETIMEDOUT;
 	}
@@ -429,6 +446,9 @@ static int cci_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 		goto err;
 
 	for (i = 0; i < num; i++) {
+		dev_info(cci->dev, "DIAG xfer m%d addr=%#x len=%u flags=%#x\n",
+			 cci_master->master, msgs[i].addr, msgs[i].len,
+			 msgs[i].flags);
 		if (msgs[i].flags & I2C_M_RD)
 			ret = cci_i2c_read(cci, cci_master->master,
 					   msgs[i].addr, msgs[i].buf,
@@ -559,6 +579,7 @@ static int cci_probe(struct platform_device *pdev)
 				master->mode = I2C_MODE_FAST_PLUS;
 		}
 
+		dev_info(dev, "DIAG master %u mode=%u\n", idx, master->mode);
 		init_completion(&master->irq_complete);
 	}
 
