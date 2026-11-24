@@ -981,7 +981,7 @@
 		dvdd-supply = <&vreg_l1p_1p2>;
 
 		pinctrl-names = "default";
-		pinctrl-0 = <&cam_mclk3_default &cam_rear_ultra_reset>;
+		pinctrl-0 = <&cam_mclk3_default>;
 
 		/* Two-lane configuration of the mainline driver (lane_cfg_2);
 		 * the stock 4.19 mode table uses the same CSI-2 pair. */
