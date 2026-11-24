@@ -2,6 +2,7 @@
 /dts-v1/;
 
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/media/video-interfaces.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/sound/qcom,q6afe.h>
 #include <dt-bindings/spmi/spmi.h>
@@ -206,6 +207,52 @@
 };
 
 &tlmm {
+	/* OV8856 8M ultrawide (4.19 vangogh-sm7250-camera-sensor-mtp.dtsi):
+	 * MCLK3 on gpio16, reset on gpio30, on CCI1 bus 0 (gpio27/28). */
+	cam_mclk3_default: cam-mclk3-default-state {
+		pins = "gpio16";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk3_sleep: cam-mclk3-sleep-state {
+		pins = "gpio16";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-pull-down;
+	};
+
+	cam_rear_ultra_reset: cam-rear-ultra-reset-state {
+		pins = "gpio30";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* PM8008 on QUPv3 SE9 (i2c9): IRQ on gpio45, RESET_N on gpio44,
+	 * bus on gpio46/47 (4.19 lito.dtsi + pm8008_active/pm8008_interrupt). */
+	pm8008_int_default: pm8008-int-default-state {
+		pins = "gpio45";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	pm8008_reset_default: pm8008-reset-default-state {
+		pins = "gpio44";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	qup_i2c9_default: qup-i2c9-default-state {
+		pins = "gpio46", "gpio47";
+		function = "qup13";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	vangogh_uart2_default: vangogh-uart2-default-state {
 		pins = "gpio36", "gpio37";
 		function = "qup02";
@@ -250,6 +297,21 @@
 		function = "gpio";
 		drive-strength = <16>;
 		bias-disable;
+	};
+};
+
+/ {
+	/* GPIO56 load switch feeding OV8856 AVDD (2.8 V).  Vendor 4.19:
+	 * camera_rear_ultrawide_vana_ldo, enable-active-high, vin = L9C. */
+	camera_vana_2p8: regulator-camera-vana {
+		compatible = "regulator-fixed";
+		regulator-name = "camera_vana_2p8";
+		regulator-min-microvolt = <2800000>;
+		regulator-max-microvolt = <2800000>;
+		regulator-enable-ramp-delay = <135>;
+		enable-active-high;
+		gpio = <&tlmm 56 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vreg_l9c_2p7>;
 	};
 };
 
@@ -447,6 +509,14 @@
 			regulator-max-microvolt = <3000000>;
 			regulator-initial-mode = <3>;
 		};
+		/* PM8008 L6P (OV8856 DOVDD 1.8 V) input rail (4.19 lito-regulators:
+		 * smpa5, 1.664-2.04 V). */
+		vreg_s5a_1p7: smps5 {
+			regulator-name = "vreg_s5a_1p7";
+			regulator-min-microvolt = <1664000>;
+			regulator-max-microvolt = <2040000>;
+			regulator-initial-mode = <3>;
+		};
 	};
 };
 
@@ -503,7 +573,86 @@
 &i2c6 { /delete-property/ pinctrl-0; };
 &i2c7 { /delete-property/ pinctrl-0; };
 &i2c8 { /delete-property/ pinctrl-0; status = "disabled"; };
-&i2c9 { /delete-property/ pinctrl-0; status = "disabled"; };
+/*
+ * PM8008 camera PMIC on QUPv3 SE9.  Supplies follow the 4.19 vangogh
+ * overrides: L1P/L2P from S8C, L3P/L4P and L5P from L9C, L6P from S5A,
+ * L7P from BOB.  L1P = OV8856 DVDD (1.2 V), L6P = OV8856 DOVDD (1.8 V).
+ */
+&i2c9 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&qup_i2c9_default>;
+	status = "okay";
+
+	pm8008: pmic@8 {
+		compatible = "qcom,pm8008";
+		reg = <0x8>;
+
+		interrupts-extended = <&tlmm 45 IRQ_TYPE_EDGE_RISING>;
+		reset-gpios = <&tlmm 44 GPIO_ACTIVE_LOW>;
+
+		vdd-l1-l2-supply = <&vreg_s8c_1p35>;
+		vdd-l3-l4-supply = <&vreg_l9c_2p7>;
+		vdd-l5-supply = <&vreg_l9c_2p7>;
+		vdd-l6-supply = <&vreg_s5a_1p7>;
+		vdd-l7-supply = <&vreg_bob>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&pm8008_int_default &pm8008_reset_default>;
+
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-ranges = <&pm8008 0 0 2>;
+
+		interrupt-controller;
+		#interrupt-cells = <2>;
+
+		#thermal-sensor-cells = <0>;
+
+		regulators {
+			vreg_l1p_1p2: ldo1 {
+				regulator-name = "vreg_l1p_1p2";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <1200000>;
+			};
+
+			vreg_l2p_1p2: ldo2 {
+				regulator-name = "vreg_l2p_1p2";
+				regulator-min-microvolt = <1200000>;
+				regulator-max-microvolt = <1200000>;
+			};
+
+			vreg_l3p_2p8: ldo3 {
+				regulator-name = "vreg_l3p_2p8";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			vreg_l4p_2p8: ldo4 {
+				regulator-name = "vreg_l4p_2p8";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			vreg_l5p_2p8: ldo5 {
+				regulator-name = "vreg_l5p_2p8";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+
+			vreg_l6p_1p8: ldo6 {
+				regulator-name = "vreg_l6p_1p8";
+				regulator-min-microvolt = <1800000>;
+				regulator-max-microvolt = <1800000>;
+			};
+
+			vreg_l7p_2p8: ldo7 {
+				regulator-name = "vreg_l7p_2p8";
+				regulator-min-microvolt = <2800000>;
+				regulator-max-microvolt = <2800000>;
+			};
+		};
+	};
+};
 &i2c10 { /delete-property/ pinctrl-0; };
 &i2c11 { /delete-property/ pinctrl-0; };
 
@@ -629,6 +778,22 @@
 			regulator-min-microvolt = <2703360>;
 			regulator-max-microvolt = <3302400>;
 			regulator-initial-mode = <2>;
+		};
+		/* PM8008 L1P/L2P (OV8856 DVDD 1.2 V) input rail (4.19 lito-regulators:
+		 * smpc8, 0.696-1.416 V). */
+		vreg_s8c_1p35: smps8 {
+			regulator-name = "vreg_s8c_1p35";
+			regulator-min-microvolt = <696000>;
+			regulator-max-microvolt = <1416000>;
+			regulator-initial-mode = <3>;
+		};
+		/* Camera 2.7 V rail: PM8008 L3P/L4P/L5P inputs and the OV8856
+		 * GPIO56 AVDD switch input (4.19 lito-regulators: ldoc9). */
+		vreg_l9c_2p7: ldo9 {
+			regulator-name = "vreg_l9c_2p7";
+			regulator-min-microvolt = <2704000>;
+			regulator-max-microvolt = <3304000>;
+			regulator-initial-mode = <1>;
 		};
 		/* BOB: live 4.19 FDT rpmh-regulator-bobc1 (phandle 0x1c9),
 		 * 3.008-3.96V; feeds WCD9385 vdd-mic-bias and VA macro micb. */
@@ -769,5 +934,58 @@
 		vddrf-supply = <&vreg_l2c_1p3>;
 		vddch0-supply = <&vreg_l10c_3p3>;
 		max-speed = <3200000>;
+	};
+};
+
+/* ---- Camera: OV8856 8M ultrawide on CSIPHY2 / CCI1 ---- */
+&camss {
+	/* CSIPHY v1.2.2 rail: 4.19 lito-camera.dtsi mipi-csi-vdd = L5A. */
+	vdda-phy-supply = <&vreg_l5a_0p875>;
+	status = "okay";
+
+	ports {
+		port@2 {
+			camss_csiphy2_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&ov8856_ep>;
+			};
+		};
+	};
+};
+
+&cci1 {
+	status = "okay";
+};
+
+&cci1_i2c0 {
+	ov8856: camera@10 {
+		compatible = "ovti,ov8856";
+		reg = <0x10>;
+		status = "okay";
+
+		clocks = <&camcc CAMCC_MCLK3_CLK>;
+		clock-names = "xvclk";
+		clock-frequency = <19200000>;
+
+		reset-gpios = <&tlmm 30 GPIO_ACTIVE_LOW>;
+
+		dovdd-supply = <&vreg_l6p_1p8>;
+		avdd-supply = <&camera_vana_2p8>;
+		dvdd-supply = <&vreg_l1p_1p2>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk3_default &cam_rear_ultra_reset>;
+
+		/* Two-lane configuration of the mainline driver (lane_cfg_2);
+		 * the stock 4.19 mode table uses the same CSI-2 pair. */
+		port {
+			ov8856_ep: endpoint {
+				data-lanes = <1 2>;
+				link-frequencies = /bits/ 64 <720000000 360000000>;
+				remote-endpoint = <&camss_csiphy2_ep>;
+			};
+		};
 	};
 };
