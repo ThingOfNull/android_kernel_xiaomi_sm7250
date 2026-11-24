@@ -25,6 +25,11 @@
 #define LDO_VSET_LB_REG			0x40
 
 #define LDO_STATUS1_REG			0x08
+#define VREG_READY_BIT			BIT(7)
+
+/* MISC peripheral lives on the primary (SID 0x8) regmap. */
+#define MISC_CHIP_ENABLE_REG		0x950
+#define CHIP_ENABLE_BIT			BIT(0)
 #define MODE_STATE_MASK			GENMASK(1, 0)
 #define MODE_STATE_NPM			3
 
@@ -38,6 +43,7 @@
 
 struct pm8008_regulator {
 	struct regmap		*regmap;
+	struct regmap		*primary;
 	struct regulator_desc	desc;
 	unsigned int		base;
 };
@@ -154,11 +160,49 @@ static unsigned int pm8008_regulator_of_map_mode(unsigned int mode)
 	}
 }
 
+/*
+ * The vendor driver keeps MISC CHIP_ENABLE set while any LDO is in use
+ * (its "pm8008_en" supply) and waits for VREG_READY after enabling an LDO.
+ * Without CHIP_ENABLE the LDO enable bit is accepted but the output may
+ * stay off.  Mirror both.
+ */
+static int pm8008_regulator_enable(struct regulator_dev *rdev)
+{
+	struct pm8008_regulator *preg = rdev_get_drvdata(rdev);
+	unsigned int chip = 0, sts = 0;
+	int ret, i;
+
+	if (preg->primary) {
+		ret = regmap_update_bits(preg->primary, MISC_CHIP_ENABLE_REG,
+					 CHIP_ENABLE_BIT, CHIP_ENABLE_BIT);
+		if (ret < 0)
+			return ret;
+		regmap_read(preg->primary, MISC_CHIP_ENABLE_REG, &chip);
+	}
+
+	ret = regulator_enable_regmap(rdev);
+	if (ret < 0)
+		return ret;
+
+	for (i = 0; i < 10; i++) {
+		usleep_range(1000, 1100);
+		ret = regmap_read(preg->regmap, preg->base + LDO_STATUS1_REG, &sts);
+		if (ret < 0)
+			return ret;
+		if (sts & VREG_READY_BIT)
+			break;
+	}
+	dev_info(rdev_get_dev(rdev), "%s enabled: chip_en=0x%02x status1=0x%02x%s\n",
+		 rdev_get_name(rdev), chip, sts,
+		 (sts & VREG_READY_BIT) ? "" : " (VREG_READY not set)");
+	return 0;
+}
+
 static const struct regulator_ops pm8008_regulator_ops = {
 	.list_voltage		= regulator_list_voltage_linear,
 	.set_voltage_sel	= pm8008_regulator_set_voltage_sel,
 	.get_voltage_sel	= pm8008_regulator_get_voltage_sel,
-	.enable			= regulator_enable_regmap,
+	.enable			= pm8008_regulator_enable,
 	.disable		= regulator_disable_regmap,
 	.is_enabled		= regulator_is_enabled_regmap,
 	.set_mode		= pm8008_regulator_set_mode,
@@ -189,6 +233,7 @@ static int pm8008_regulator_probe(struct platform_device *pdev)
 			return -ENOMEM;
 
 		preg->regmap = regmap;
+		preg->primary = dev_get_regmap(dev->parent, "primary");
 		preg->base = data->base;
 
 		desc = &preg->desc;
