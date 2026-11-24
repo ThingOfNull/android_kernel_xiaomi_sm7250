@@ -579,7 +579,9 @@
 		 * smpa5, 1.664-2.04 V). */
 		vreg_s5a_1p7: smps5 {
 			regulator-name = "vreg_s5a_1p7";
-			regulator-min-microvolt = <1664000>;
+			/* Only consumer: PM8008 L6P (camera DOVDD 1.8 V), 4.19 min-dropout
+			 * 300 mV -> 4.19 drives S5A to its 2.04 V ceiling while L6P is on. */
+			regulator-min-microvolt = <2040000>;
 			regulator-max-microvolt = <2040000>;
 			regulator-initial-mode = <3>;
 		};
@@ -881,7 +883,10 @@
 		 * smpc8, 0.696-1.416 V). */
 		vreg_s8c_1p35: smps8 {
 			regulator-name = "vreg_s8c_1p35";
-			regulator-min-microvolt = <696000>;
+			/* Must cover PM8008 L1P (OV8856 DVDD 1.2 V) + 100 mV dropout
+			 * (4.19 qcom,min-dropout-voltage).  At the 696 mV floor L1P
+			 * reports 1.2 V but the sensor core is unpowered -> CCI NACK. */
+			regulator-min-microvolt = <1304000>;
 			regulator-max-microvolt = <1416000>;
 			regulator-initial-mode = <3>;
 		};

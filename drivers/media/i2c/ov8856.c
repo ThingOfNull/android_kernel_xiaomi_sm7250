@@ -1715,6 +1715,48 @@ static int ov8856_identify_module(struct ov8856 *ov8856)
 	return 0;
 }
 
+/* DIAG (vangogh bring-up): classify the chip-id NACK while the sensor is still
+ * powered.  1) read EEPROM 0x52 on the same CCI bus (bus/VIO sanity),
+ * 2) try the alternate SID address 0x36, 3) flip reset level and retry,
+ * 4) hold power for 30 s so pinmux/clk_summary can be inspected. */
+static int ov8856_diag_read16(struct i2c_adapter *adap, u16 addr, u16 reg, u8 *out, int len)
+{
+	u8 a[2] = { reg >> 8, reg & 0xff };
+	struct i2c_msg m[2] = {
+		{ .addr = addr, .flags = 0, .len = 2, .buf = a },
+		{ .addr = addr, .flags = I2C_M_RD, .len = len, .buf = out },
+	};
+	int ret = i2c_transfer(adap, m, 2);
+
+	return ret == 2 ? 0 : (ret < 0 ? ret : -EIO);
+}
+
+static void ov8856_diag_bus(struct ov8856 *ov8856, struct i2c_client *client)
+{
+	struct device *dev = ov8856->dev;
+	u8 b[3] = {};
+	int ret;
+
+	ret = ov8856_diag_read16(client->adapter, 0x52, 0x0000, b, 3);
+	dev_info(dev, "DIAG eeprom@0x52 ret=%d data=%02x %02x %02x\n", ret, b[0], b[1], b[2]);
+	ret = ov8856_diag_read16(client->adapter, 0x36, 0x300a, b, 3);
+	dev_info(dev, "DIAG sensor@0x36 ret=%d id=%02x%02x%02x\n", ret, b[0], b[1], b[2]);
+	if (ov8856->reset_gpio) {
+		gpiod_set_value_cansleep(ov8856->reset_gpio, 1);
+		usleep_range(20000, 20100);
+		ret = ov8856_diag_read16(client->adapter, client->addr, 0x300a, b, 3);
+		dev_info(dev, "DIAG reset-flipped @0x%02x ret=%d id=%02x%02x%02x\n",
+			 client->addr, ret, b[0], b[1], b[2]);
+		gpiod_set_value_cansleep(ov8856->reset_gpio, 0);
+		usleep_range(20000, 20100);
+		ret = ov8856_diag_read16(client->adapter, client->addr, 0x300a, b, 3);
+		dev_info(dev, "DIAG reset-restored @0x%02x ret=%d id=%02x%02x%02x\n",
+			 client->addr, ret, b[0], b[1], b[2]);
+	}
+	dev_info(dev, "DIAG holding power 30s for pinmux/clk inspection\n");
+	msleep(30000);
+}
+
 static int ov8856_update_digital_gain(struct ov8856 *ov8856, u32 d_gain)
 {
 	return ov8856_write_reg(ov8856, OV8856_REG_DIGITAL_GAIN,
@@ -2423,6 +2465,7 @@ static int ov8856_probe(struct i2c_client *client)
 		ret = ov8856_identify_module(ov8856);
 		if (ret) {
 			dev_err(ov8856->dev, "failed to find sensor: %d", ret);
+			ov8856_diag_bus(ov8856, client);
 			goto probe_power_off;
 		}
 	}
