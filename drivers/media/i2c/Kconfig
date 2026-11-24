@@ -704,6 +704,19 @@ config VIDEO_OV8856
 	  To compile this driver as a module, choose M here: the
 	  module will be called ov8856.
 
+config VIDEO_VANGOGH_CAM_CENSUS
+	tristate "Vangogh camera bus census (debug)"
+	depends on I2C
+	help
+	  Debug-only driver for the SM7250 Xiaomi Mi 10 Lite Zoom ("vangogh").
+	  It powers every camera rail, enables all camera MCLKs and releases
+	  every sensor reset, then probes every 7-bit address on both CCI
+	  controllers and reads common chip-ID registers.  Used to tell a
+	  shared-path failure (camcc/CCI/rails) from a module-local one.
+
+	  To compile this driver as a module, choose M here: the module will
+	  be called vangogh-cam-census.
+
 config VIDEO_OV8858
 	tristate "OmniVision OV8858 sensor support"
 	depends on PM

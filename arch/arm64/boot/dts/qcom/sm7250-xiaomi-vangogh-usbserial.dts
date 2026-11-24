@@ -270,6 +270,37 @@
 		bias-disable;
 	};
 
+	/* Remaining camera MCLKs (4.19 vangogh-sm7250-camera-sensor-mtp.dtsi):
+	 * MCLK0 gpio13 wide, MCLK1 gpio14 tele/depth, MCLK2 gpio15 front,
+	 * MCLK4 gpio25 macro.  MCLK3 (gpio16) is above. */
+	cam_mclk0_default: cam-mclk0-default-state {
+		pins = "gpio13";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk1_default: cam-mclk1-default-state {
+		pins = "gpio14";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk2_default: cam-mclk2-default-state {
+		pins = "gpio15";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	cam_mclk4_default: cam-mclk4-default-state {
+		pins = "gpio25";
+		function = "cam_mclk";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	/* PM8008 on QUPv3 SE9 (i2c9): IRQ on gpio45, RESET_N on gpio44,
 	 * bus on gpio46/47 (4.19 lito.dtsi + pm8008_active/pm8008_interrupt). */
 	pm8008_int_default: pm8008-int-default-state {
@@ -378,6 +409,99 @@
 		enable-active-high;
 		gpio = <&tlmm 56 GPIO_ACTIVE_HIGH>;
 		vin-supply = <&vreg_l9c_2p7>;
+	};
+
+	/* GPIO11 DVDD switch for the 48MP wide sensor (4.19 gpio-regulator@3
+	 * camera_rear_wide_dvdd_ldo, 1.15 V, vin = pm8150a smpc8/s8c). */
+	camera_wide_dvdd_1p15: regulator-camera-wide-dvdd {
+		compatible = "regulator-fixed";
+		regulator-name = "camera_wide_dvdd_1p15";
+		regulator-min-microvolt = <1150000>;
+		regulator-max-microvolt = <1150000>;
+		regulator-enable-ramp-delay = <135>;
+		enable-active-high;
+		gpio = <&tlmm 11 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vreg_s8c_1p35>;
+	};
+
+	/* GPIO122 1.8 V VIO switch for the macro sensor (4.19
+	 * gpio-regulator@1 camera_rear_micro_vdig_vio_ldo, vin = pm8150 s5). */
+	camera_micro_vio_1p8: regulator-camera-micro-vio {
+		compatible = "regulator-fixed";
+		regulator-name = "camera_micro_vio_1p8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-enable-ramp-delay = <135>;
+		enable-active-high;
+		gpio = <&tlmm 122 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vreg_s5a_1p7>;
+	};
+
+	/* GPIO125 1.8 V VIO switch for tele + depth (4.19
+	 * gpio-regulator@2 camera_rear_tele_vio_ldo, vin = pm8150 s5). */
+	camera_tele_vio_1p8: regulator-camera-tele-vio {
+		compatible = "regulator-fixed";
+		regulator-name = "camera_tele_vio_1p8";
+		regulator-min-microvolt = <1800000>;
+		regulator-max-microvolt = <1800000>;
+		regulator-enable-ramp-delay = <135>;
+		enable-active-high;
+		gpio = <&tlmm 125 GPIO_ACTIVE_HIGH>;
+		vin-supply = <&vreg_s5a_1p7>;
+	};
+
+	/*
+	 * One-shot camera bus census (ADR-011).  Powers every camera rail,
+	 * every MCLK and releases every sensor reset, then scans 0x08..0x77
+	 * on both CCI controllers.  Rail order = enable order
+	 * (vio -> vana -> vdig -> custom); the mapping comes from the live
+	 * 4.19 FDT qcom,cam-sensor@0..5 nodes.
+	 */
+	cam_census: cam-census {
+		compatible = "vangogh,cam-census";
+
+		rail-names = "vio", "vio-macro", "vio-tele",
+			     "vana", "vana-front", "vana-macro", "vana-tele",
+			     "vdig", "vdig-common",
+			     "vcustom", "vcustom-front";
+
+		vio-supply = <&vreg_l6p_1p8>;
+		vio-macro-supply = <&camera_micro_vio_1p8>;
+		vio-tele-supply = <&camera_tele_vio_1p8>;
+
+		vana-supply = <&camera_vana_2p8>;
+		vana-front-supply = <&vreg_l5p_2p8>;
+		vana-macro-supply = <&vreg_l3p_2p8>;
+		vana-tele-supply = <&vreg_l4p_2p8>;
+
+		vdig-supply = <&camera_wide_dvdd_1p15>;
+		vdig-common-supply = <&vreg_l1p_1p2>;
+
+		vcustom-supply = <&vreg_l9c_2p7>;
+		vcustom-front-supply = <&vreg_l2p_1p2>;
+
+		clocks = <&camcc CAMCC_MCLK0_CLK>,
+			 <&camcc CAMCC_MCLK1_CLK>,
+			 <&camcc CAMCC_MCLK2_CLK>,
+			 <&camcc CAMCC_MCLK3_CLK>,
+			 <&camcc CAMCC_MCLK4_CLK>;
+		clock-names = "mclk0", "mclk1", "mclk2", "mclk3", "mclk4";
+
+		/* wide, ultrawide, front, macro, tele/depth */
+		reset-gpios = <&tlmm 29 GPIO_ACTIVE_LOW>,
+			      <&tlmm 30 GPIO_ACTIVE_LOW>,
+			      <&tlmm 32 GPIO_ACTIVE_LOW>,
+			      <&tlmm 23 GPIO_ACTIVE_LOW>,
+			      <&tlmm 21 GPIO_ACTIVE_LOW>;
+
+		pinctrl-names = "default";
+		/* Only the MCLK pins: the reset lines are claimed by
+		 * gpiolib (gpiod), which muxes them to GPIO itself. */
+		pinctrl-0 = <&cam_mclk0_default>, <&cam_mclk1_default>,
+			    <&cam_mclk2_default>, <&cam_mclk3_default>,
+			    <&cam_mclk4_default>;
+
+		hold-ms = <20000>;
 	};
 };
 
@@ -1076,6 +1200,11 @@
 	};
 };
 
+/* CCI0 master0/master1 carry wide, front and macro (4.19 cci-device 0). */
+&cci0 {
+	status = "okay";
+};
+
 &cci1 {
 	status = "okay";
 };
@@ -1084,7 +1213,13 @@
 	ov8856: camera@10 {
 		compatible = "ovti,ov8856";
 		reg = <0x10>;
-		status = "okay";
+		/* Disabled for the cam-census boot: this node and /cam-census
+		 * both name tlmm gpio30 as a reset line, and gpiolib's
+		 * shared-GPIO scan then marks gpio30 SHARED, so no consumer
+		 * can request it (-ENOENT). Re-enable when the ov8856 driver
+		 * is brought up and the census node is removed.
+		 */
+		status = "disabled";
 
 		clocks = <&camcc CAMCC_MCLK3_CLK>;
 		clock-names = "xvclk";
