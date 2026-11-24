@@ -472,7 +472,7 @@ MODULE_PARM_DESC(vg_fp_no_whitelist32,
  * after it is mapped to test whether stale content from the recycled tzmem
  * pool is what makes the TA answer with a nonzero status.
  */
-static int vg_fp_zero_sb = 1;
+static int vg_fp_zero_sb;
 module_param_named(vg_fp_zero_sb, vg_fp_zero_sb, int, 0644);
 MODULE_PARM_DESC(vg_fp_zero_sb,
 	"V73: zero the client shared buffer when it is mapped (0/1)");
@@ -491,7 +491,7 @@ static void vg_dump_words(const char *tag, const void *buf, u32 len)
 	u32 off;
 
 	for (off = 0; off + 16 <= len; off += 16)
-		pr_err("VGFP %s+0x%02x: %08x %08x %08x %08x\n", tag, off,
+		pr_debug("VGFP %s+0x%02x: %08x %08x %08x %08x\n", tag, off,
 		       vg_rd32(buf, off), vg_rd32(buf, off + 4),
 		       vg_rd32(buf, off + 8), vg_rd32(buf, off + 12));
 }
@@ -512,15 +512,15 @@ static void vg_fp_dump_payload(int fd)
 
 	ret = dma_buf_vmap(dmabuf, &map);
 	if (ret) {
-		pr_err("VGFP ifd fd=%d size=%zu vmap=%d\n", fd,
+		pr_debug("VGFP ifd fd=%d size=%zu vmap=%d\n", fd,
 		       dmabuf->size, ret);
 	} else if (!map.vaddr) {
-		pr_err("VGFP ifd fd=%d size=%zu vmap returned no vaddr\n",
+		pr_debug("VGFP ifd fd=%d size=%zu vmap returned no vaddr\n",
 		       fd, dmabuf->size);
 		dma_buf_vunmap(dmabuf, &map);
 	} else {
 		va = map.vaddr;
-		pr_err("VGFP ifd fd=%d size=%zu data: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+		pr_debug("VGFP ifd fd=%d size=%zu data: %08x %08x %08x %08x %08x %08x %08x %08x\n",
 		       fd, dmabuf->size,
 		       vg_rd32(va, 0), vg_rd32(va, 4), vg_rd32(va, 8),
 		       vg_rd32(va, 12), vg_rd32(va, 16), vg_rd32(va, 20),
@@ -1462,7 +1462,7 @@ static int qseecom_create_bridge_for_secbuf(int ion_fd, struct dma_buf *dmabuf,
 	}
 
 	phys = sg_phys(sg);
-	size = sg->length;
+	size = sg_dma_len(sg);
 
 	ret = qtee_shmbridge_query(phys);
 	if (ret) {
@@ -2249,7 +2249,7 @@ static int qseecom_set_client_mem_param(struct qseecom_dev_handle *data,
 
 	if (vg_fp_zero_sb) {
 		memset((void *)data->client.sb_virt, 0, data->client.sb_length);
-		pr_err("VGFP zero_sb: app=%s cleared %zu at sb_virt=%px sb_phys=0x%llx coherent=%d\n",
+		pr_debug("VGFP zero_sb: app=%s cleared %zu at sb_virt=%px sb_phys=0x%llx coherent=%d\n",
 		       data->client.app_name, data->client.sb_length,
 		       data->client.sb_virt, (u64)data->client.sb_phys,
 		       dev_is_dma_coherent(qseecom.dev));
@@ -4017,7 +4017,7 @@ static int __qseecom_send_cmd(struct qseecom_dev_handle *data,
 		*(uint32_t *)cmd_buf = QSEOS_CLIENT_SEND_DATA_COMMAND_WHITELIST;
 
 	if (vg_fp_diag && data->client.app_arch == ELFCLASS32)
-		pr_err("VGFP send: app=%s cmd_id=0x%x wl=%d legacy=%d no_wl32=%d req_ptr=0x%llx rsp_ptr=0x%llx tbl=0x%llx\n",
+		pr_debug("VGFP send: app=%s cmd_id=0x%x wl=%d legacy=%d no_wl32=%d req_ptr=0x%llx rsp_ptr=0x%llx tbl=0x%llx\n",
 		       data->client.app_name, *(uint32_t *)cmd_buf,
 		       qseecom.whitelist_support, data->use_legacy_cmd,
 		       vg_fp_no_whitelist32,
@@ -4043,7 +4043,7 @@ static int __qseecom_send_cmd(struct qseecom_dev_handle *data,
 		pr_err("scm_call() failed with err: %d (app_id = %d)\n",
 					ret, data->client.app_id);
 		/* VGFP: fingerprint TA (gfmonet) send_cmd -22 diagnosis */
-		pr_err("VGFP: app=%s arch=%u qsee_ver=0x%x sb_phys=%pa sb_len=%u req_len=%u rsp_len=%u wl=%d legacy=%d phys_adr=%d req_ptr=0x%llx rsp_ptr=0x%llx sgl=%pa\n",
+		pr_debug("VGFP: app=%s arch=%u qsee_ver=0x%x sb_phys=%pa sb_len=%u req_len=%u rsp_len=%u wl=%d legacy=%d phys_adr=%d req_ptr=0x%llx rsp_ptr=0x%llx sgl=%pa\n",
 			data->client.app_name, data->client.app_arch,
 			qseecom.qsee_version, &data->client.sb_phys,
 			data->client.sb_length, req->cmd_req_len,
@@ -4252,11 +4252,11 @@ static int __qseecom_update_cmd_buf(void *msg, bool cleanup,
 				if ((qseecom.qsee_version >= QSEE_VERSION_40) &&
 					(!cleanup) &&
 					((uint64_t)sg_dma_address(sg_ptr->sgl)
-					>= PHY_ADDR_4G - sg->length)) {
+					>= PHY_ADDR_4G - sg_dma_len(sg))) {
 					pr_err("App %s sgl PA exceeds 4G: phy_addr=%pKad, len=%x\n",
 						data->client.app_name,
 						&(sg_dma_address(sg_ptr->sgl)),
-						sg->length);
+						sg_dma_len(sg));
 					goto err;
 				}
 				update = (uint32_t *) field;
@@ -4271,15 +4271,15 @@ static int __qseecom_update_cmd_buf(void *msg, bool cleanup,
 			    data->type == QSEECOM_CLIENT_APP &&
 			    data->client.app_arch == ELFCLASS32) {
 				vg_fp_dump_left--;
-				pr_err("VGFP patch: app=%s i=%d fd=%d off=0x%x pa=0x%llx len=0x%x field=0x%x\n",
+				pr_debug("VGFP patch: app=%s i=%d fd=%d off=0x%x pa=0x%llx len=0x%x field=0x%x\n",
 				       data->client.app_name, i,
 				       req->ifd_data[i].fd,
 				       req->ifd_data[i].cmd_buf_offset,
 				       (u64)sg_dma_address(sg_ptr->sgl),
-				       sg->length, vg_rd32(field, 0));
+				       sg_dma_len(sg), vg_rd32(field, 0));
 				vg_fp_dump_payload(req->ifd_data[i].fd);
 			}
-			len += (uint32_t)sg->length;
+			len += (uint32_t)sg_dma_len(sg);
 		} else {
 			struct qseecom_sg_entry *update;
 			int j = 0;
@@ -4301,18 +4301,18 @@ static int __qseecom_update_cmd_buf(void *msg, bool cleanup,
 						QSEE_VERSION_40) &&
 						(!cleanup) &&
 						((uint64_t)(sg_dma_address(sg))
-						>= PHY_ADDR_4G - sg->length)) {
+						>= PHY_ADDR_4G - sg_dma_len(sg))) {
 						pr_err("App %s sgl PA exceeds 4G: phy_addr=%pKad, len=%x\n",
 							data->client.app_name,
 							&(sg_dma_address(sg)),
-							sg->length);
+							sg_dma_len(sg));
 						goto err;
 					}
 					update->phys_addr = cleanup ? 0 :
 						(uint32_t)sg_dma_address(sg);
-					update->len = cleanup ? 0 : sg->length;
+					update->len = cleanup ? 0 : sg_dma_len(sg);
 					update++;
-					len += sg->length;
+					len += sg_dma_len(sg);
 					sg = sg_next(sg);
 				}
 			} else {
@@ -4343,7 +4343,7 @@ static int __qseecom_update_cmd_buf(void *msg, bool cleanup,
 					(sg_ptr->nents == 1), 0, offset);
 				data->sglistinfo_ptr[i].sizeOrCount =
 					(sg_ptr->nents == 1) ?
-					sg->length : sg_ptr->nents;
+					sg_dma_len(sg) : sg_ptr->nents;
 				data->sglist_cnt = i + 1;
 			} else {
 				offset = (lstnr_resp->ifd_data[i].cmd_buf_offset
@@ -4354,7 +4354,7 @@ static int __qseecom_update_cmd_buf(void *msg, bool cleanup,
 					(sg_ptr->nents == 1), 0, offset);
 				this_lstnr->sglistinfo_ptr[i].sizeOrCount =
 					(sg_ptr->nents == 1) ?
-					sg->length : sg_ptr->nents;
+					sg_dma_len(sg) : sg_ptr->nents;
 				this_lstnr->sglist_cnt = i + 1;
 			}
 		}
@@ -4407,7 +4407,7 @@ static int __qseecom_allocate_sg_list_buffer(struct qseecom_dev_handle *data,
 	sg_entry = (struct qseecom_sg_entry_64bit *)buf;
 	for (i = 0; i < sg_ptr->nents; i++) {
 		sg_entry->phys_addr = (uint64_t)sg_dma_address(sg);
-		sg_entry->len = sg->length;
+		sg_entry->len = sg_dma_len(sg);
 		sg_entry++;
 		sg = sg_next(sg);
 	}
@@ -4515,7 +4515,7 @@ static int __qseecom_update_cmd_buf_64(void *msg, bool cleanup,
 			update_64bit = (uint64_t *) field;
 			*update_64bit = cleanup ? 0 :
 					(uint64_t)sg_dma_address(sg_ptr->sgl);
-			len += (uint32_t)sg->length;
+			len += (uint32_t)sg_dma_len(sg);
 		} else {
 			struct qseecom_sg_entry_64bit *update_64bit;
 			int j = 0;
@@ -4529,9 +4529,9 @@ static int __qseecom_update_cmd_buf_64(void *msg, bool cleanup,
 				update_64bit->phys_addr = cleanup ? 0 :
 					(uint64_t)sg_dma_address(sg);
 				update_64bit->len = cleanup ? 0 :
-						(uint32_t)sg->length;
+						(uint32_t)sg_dma_len(sg);
 				update_64bit++;
-				len += sg->length;
+				len += sg_dma_len(sg);
 				sg = sg_next(sg);
 			}
 		}
@@ -4557,7 +4557,7 @@ cleanup:
 					(sg_ptr->nents == 1), 1, offset);
 				data->sglistinfo_ptr[i].sizeOrCount =
 					(sg_ptr->nents == 1) ?
-					sg->length : sg_ptr->nents;
+					sg_dma_len(sg) : sg_ptr->nents;
 				data->sglist_cnt = i + 1;
 			} else {
 				offset = (lstnr_resp->ifd_data[i].cmd_buf_offset
@@ -4568,7 +4568,7 @@ cleanup:
 					(sg_ptr->nents == 1), 1, offset);
 				this_lstnr->sglistinfo_ptr[i].sizeOrCount =
 					(sg_ptr->nents == 1) ?
-					sg->length : sg_ptr->nents;
+					sg_dma_len(sg) : sg_ptr->nents;
 				this_lstnr->sglist_cnt = i + 1;
 			}
 		}
@@ -4600,21 +4600,21 @@ static void vg_fp_dump_modfd(struct qseecom_dev_handle *data,
 {
 	struct sglist_info *t = data->sglistinfo_ptr;
 
-	pr_err("VGFP modfd: app=%s id=%d arch=%u qsee=0x%x wl=%d legacy=%d coherent=%d bounce_va=%px bounce_pa=0x%llx\n",
+	pr_debug("VGFP modfd: app=%s id=%d arch=%u qsee=0x%x wl=%d legacy=%d coherent=%d bounce_va=%px bounce_pa=0x%llx\n",
 	       data->client.app_name, data->client.app_id,
 	       data->client.app_arch, qseecom.qsee_version,
 	       qseecom.whitelist_support, data->use_legacy_cmd,
 	       dev_is_dma_coherent(qseecom.dev), va, (u64)pa);
-	pr_err("VGFP modfd: req_len=%u rsp_len=%u sb_phys=0x%llx sb_len=%zu tbl_pa=0x%llx\n",
+	pr_debug("VGFP modfd: req_len=%u rsp_len=%u sb_phys=0x%llx sb_len=%zu tbl_pa=0x%llx\n",
 	       req->cmd_req_len, req->resp_len, (u64)data->client.sb_phys,
 	       data->client.sb_length,
 	       (u64)data->sglistinfo_shm.paddr);
-	pr_err("VGFP ifd: %d/0x%x %d/0x%x %d/0x%x %d/0x%x\n",
+	pr_debug("VGFP ifd: %d/0x%x %d/0x%x %d/0x%x %d/0x%x\n",
 	       req->ifd_data[0].fd, req->ifd_data[0].cmd_buf_offset,
 	       req->ifd_data[1].fd, req->ifd_data[1].cmd_buf_offset,
 	       req->ifd_data[2].fd, req->ifd_data[2].cmd_buf_offset,
 	       req->ifd_data[3].fd, req->ifd_data[3].cmd_buf_offset);
-	pr_err("VGFP sgltbl: %08x/%08x %08x/%08x %08x/%08x %08x/%08x\n",
+	pr_debug("VGFP sgltbl: %08x/%08x %08x/%08x %08x/%08x %08x/%08x\n",
 	       t[0].indexAndFlags, t[0].sizeOrCount,
 	       t[1].indexAndFlags, t[1].sizeOrCount,
 	       t[2].indexAndFlags, t[2].sizeOrCount,
@@ -4626,7 +4626,7 @@ static void vg_fp_dump_modfd(struct qseecom_dev_handle *data,
 static void vg_fp_dump_resp(struct qseecom_send_modfd_cmd_req *req)
 {
 	vg_dump_words("rsp<TZ", req->resp_buf, req->resp_len);
-	pr_err("VGFP ta: w0=0x%x w4=0x%x token=0x%x w10=0x%x w14=0x%x w18=0x%x status@1c=0x%x w20=0x%x w24=0x%x w28=0x%x w38=0x%x w3c=0x%x\n",
+	pr_debug("VGFP ta: w0=0x%x w4=0x%x token=0x%x w10=0x%x w14=0x%x w18=0x%x status@1c=0x%x w20=0x%x w24=0x%x w28=0x%x w38=0x%x w3c=0x%x\n",
 	       vg_rd32(req->resp_buf, 0x00), vg_rd32(req->resp_buf, 0x04),
 	       vg_rd32(req->resp_buf, 0x08), vg_rd32(req->resp_buf, 0x10),
 	       vg_rd32(req->resp_buf, 0x14), vg_rd32(req->resp_buf, 0x18),
@@ -4703,7 +4703,7 @@ static int __qseecom_send_modfd_cmd(struct qseecom_dev_handle *data,
 	memcpy(req.resp_buf, origin_rsp_buf_kvirt, req.resp_len);
 
 	if (vg_fp_diag && data->client.app_arch == ELFCLASS32) {
-		pr_err("VGFP user: req_kva=%px rsp_kva=%px (req==rsp user? %d)\n",
+		pr_debug("VGFP user: req_kva=%px rsp_kva=%px (req==rsp user? %d)\n",
 		       origin_req_buf_kvirt, origin_rsp_buf_kvirt,
 		       origin_req_buf_kvirt == origin_rsp_buf_kvirt);
 		vg_dump_words("req_user_pre", origin_req_buf_kvirt,
@@ -4751,7 +4751,7 @@ static int __qseecom_send_modfd_cmd(struct qseecom_dev_handle *data,
 		vg_dump_words("req_user_post", origin_req_buf_kvirt,
 			      req.cmd_req_len);
 		if (req.resp_len >= 0x20)
-			pr_err("VGFP user: status@1c=%08x (HAL reads this)\n",
+			pr_debug("VGFP user: status@1c=%08x (HAL reads this)\n",
 			       vg_rd32(origin_rsp_buf_kvirt, 0x1c));
 	}
 
@@ -7389,7 +7389,7 @@ static int __qseecom_qteec_handle_pre_alc_fd(struct qseecom_dev_handle *data,
 	sg_entry = (struct qseecom_sg_entry *) (buf + sizeof(uint32_t));
 	for (i = 0; i < sg_ptr->nents; i++) {
 		sg_entry->phys_addr = (uint32_t)sg_dma_address(sg);
-		sg_entry->len = sg->length;
+		sg_entry->len = sg_dma_len(sg);
 		sg_entry++;
 		sg = sg_next(sg);
 	}
@@ -7450,9 +7450,9 @@ static int __qseecom_update_qteec_req_buf(struct qseecom_qteec_modfd_req *req,
 			pr_err("sg is NULL\n");
 			goto err;
 		}
-		if ((sg_ptr->nents == 0) || (sg->length == 0)) {
+		if ((sg_ptr->nents == 0) || (sg_dma_len(sg) == 0)) {
 			pr_err("Num of scat entr (%d)or length(%d) invalid\n",
-					sg_ptr->nents, sg->length);
+					sg_ptr->nents, sg_dma_len(sg));
 			goto err;
 		}
 		/* clean up buf for pre-allocated fd */
@@ -7516,7 +7516,7 @@ clean:
 				req->ifd_data[i].cmd_buf_offset);
 			data->sglistinfo_ptr[i].sizeOrCount =
 				(sg_ptr->nents == 1) ?
-				sg->length : sg_ptr->nents;
+				sg_dma_len(sg) : sg_ptr->nents;
 			data->sglist_cnt = i + 1;
 		}
 		/* unmap the dmabuf */
