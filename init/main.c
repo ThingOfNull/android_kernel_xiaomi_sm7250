@@ -2269,7 +2269,10 @@ static void vg_reboot_timer_fn(struct timer_list *t)
 	pr_emerg("V73REBOOT: %us deadline reached on cpu %d, restarting\n",
 		 vg_reboot_period, raw_smp_processor_id());
 	do_kernel_restart(NULL);
-	pr_emerg("V73REBOOT: no restart handler\n");
+	/* No handler took us down: fall back like the beacon path does. */
+	pr_emerg("V73REBOOT: no restart handler, emergency_restart\n");
+	mdelay(1000);
+	emergency_restart();
 }
 
 static void vg_reboot_bcb_fn(struct work_struct *work)

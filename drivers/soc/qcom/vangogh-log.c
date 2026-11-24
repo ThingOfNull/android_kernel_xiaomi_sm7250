@@ -259,6 +259,15 @@ static void vlog_panic_dump(struct kmsg_dumper *dumper,
 		return;
 
 	vlog_capture();
+	/*
+	 * The misc write goes through the buffer cache (__getblk), which
+	 * BUG()s with IRQs off.  An oops in IRQ-off context (cdsp2, 2026-11-24)
+	 * turned that into a second BUG and a hard lockup on CPU3, so neither
+	 * restart timer ever ran.  Only write when it is legal; otherwise the
+	 * last periodic snapshot stays in misc.
+	 */
+	if (irqs_disabled() || in_atomic())
+		return;
 	vlog_write_misc();
 }
 
