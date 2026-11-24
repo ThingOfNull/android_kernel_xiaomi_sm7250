@@ -3742,6 +3742,8 @@ static void hci_dev_get_bd_addr_from_property(struct hci_dev *hdev)
 
 	ret = fwnode_property_read_u8_array(fwnode, "local-bd-address",
 					    (u8 *)&ba, sizeof(ba));
+	bt_dev_info(hdev, "DIAG local-bd-address ret=%d raw %02x:%02x:%02x:%02x:%02x:%02x",
+		    ret, ba.b[0], ba.b[1], ba.b[2], ba.b[3], ba.b[4], ba.b[5]);
 	if (ret < 0 || !bacmp(&ba, BDADDR_ANY))
 		return;
 

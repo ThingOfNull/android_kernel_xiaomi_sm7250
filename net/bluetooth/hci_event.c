@@ -968,6 +968,9 @@ static u8 hci_cc_read_bd_addr(struct hci_dev *hdev, void *data,
 	struct hci_rp_read_bd_addr *rp = data;
 
 	bt_dev_dbg(hdev, "status 0x%2.2x", rp->status);
+	bt_dev_info(hdev, "DIAG read_bd_addr status 0x%2.2x raw %02x:%02x:%02x:%02x:%02x:%02x",
+		    rp->status, rp->bdaddr.b[0], rp->bdaddr.b[1], rp->bdaddr.b[2],
+		    rp->bdaddr.b[3], rp->bdaddr.b[4], rp->bdaddr.b[5]);
 
 	if (rp->status)
 		return rp->status;
