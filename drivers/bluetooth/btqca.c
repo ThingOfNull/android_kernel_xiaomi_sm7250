@@ -47,7 +47,9 @@ int qca_read_soc_version(struct hci_dev *hdev, struct qca_btsoc_version *ver,
 	}
 
 	if (skb->len != rlen) {
-		bt_dev_err(hdev, "QCA Version size mismatch len %d", skb->len);
+		bt_dev_err(hdev, "QCA Version size mismatch len %d (rlen %d) data %*ph",
+			   skb->len, rlen, min_t(unsigned int, skb->len, 32),
+			   skb->data);
 		err = -EILSEQ;
 		goto out;
 	}
