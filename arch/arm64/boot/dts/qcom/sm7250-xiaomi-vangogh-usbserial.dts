@@ -1037,9 +1037,16 @@
 		 * GPIO56 AVDD switch input (4.19 lito-regulators: ldoc9). */
 		vreg_l9c_2p7: ldo9 {
 			regulator-name = "vreg_l9c_2p7";
-			regulator-min-microvolt = <2704000>;
+			/*
+			 * Feeds every camera AVDD (PM8008 L3/L4/L5 and the gpio
+			 * camera LDOs).  4.19 runs it at the camera's 3.1 V vote
+			 * and in HPM (load votes > 10 mA threshold); mainline has
+			 * no load votes, so pin HPM and >= 3.1 V here or the
+			 * 2.8 V AVDD LDOs drop out / current-limit.
+			 */
+			regulator-min-microvolt = <3104000>;
 			regulator-max-microvolt = <3304000>;
-			regulator-initial-mode = <1>;
+			regulator-initial-mode = <3>; /* RPMH_REGULATOR_MODE_HPM */
 		};
 		/* BOB: live 4.19 FDT rpmh-regulator-bobc1 (phandle 0x1c9),
 		 * 3.008-3.96V; feeds WCD9385 vdd-mic-bias and VA macro micb. */
