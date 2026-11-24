@@ -2007,15 +2007,12 @@ static struct gdsc camcc_titan_top_gdsc = {
 	.pwrsts = PWRSTS_OFF_ON,
 };
 
-static struct clk_hw *camcc_sm7250_hws[] = {
-	[CAMCC_PLL0_OUT_EVEN] = &camcc_pll0_out_even.clkr.hw,
-	[CAMCC_PLL0_OUT_ODD] = &camcc_pll0_out_odd.clkr.hw,
-	[CAMCC_PLL1_OUT_EVEN] = &camcc_pll1_out_even.clkr.hw,
-	[CAMCC_PLL3_OUT_EVEN] = &camcc_pll3_out_even.clkr.hw,
-	[CAMCC_PLL4_OUT_EVEN] = &camcc_pll4_out_even.clkr.hw,
-};
-
 static struct clk_regmap *camcc_sm7250_clocks[] = {
+	[CAMCC_PLL0_OUT_EVEN] = &camcc_pll0_out_even.clkr,
+	[CAMCC_PLL0_OUT_ODD] = &camcc_pll0_out_odd.clkr,
+	[CAMCC_PLL1_OUT_EVEN] = &camcc_pll1_out_even.clkr,
+	[CAMCC_PLL3_OUT_EVEN] = &camcc_pll3_out_even.clkr,
+	[CAMCC_PLL4_OUT_EVEN] = &camcc_pll4_out_even.clkr,
 	[CAMCC_BPS_AHB_CLK] = &camcc_bps_ahb_clk.clkr,
 	[CAMCC_BPS_AREG_CLK] = &camcc_bps_areg_clk.clkr,
 	[CAMCC_BPS_AXI_CLK] = &camcc_bps_axi_clk.clkr,
@@ -2124,8 +2121,6 @@ static const struct regmap_config camcc_sm7250_regmap_config = {
 
 static const struct qcom_cc_desc camcc_sm7250_desc = {
 	.config = &camcc_sm7250_regmap_config,
-	.clk_hws = camcc_sm7250_hws,
-	.num_clk_hws = ARRAY_SIZE(camcc_sm7250_hws),
 	.clks = camcc_sm7250_clocks,
 	.num_clks = ARRAY_SIZE(camcc_sm7250_clocks),
 	.gdscs = camcc_sm7250_gdscs,
