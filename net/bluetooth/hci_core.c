@@ -936,7 +936,7 @@ static void hci_power_on(struct work_struct *work)
 	    hci_dev_test_flag(hdev, HCI_UNCONFIGURED) ||
 	    (!bacmp(&hdev->bdaddr, BDADDR_ANY) &&
 	     !bacmp(&hdev->static_addr, BDADDR_ANY))) {
-		bt_dev_info(hdev, "DIAG power_on close: rfkill=%u unconf=%u bdaddr %02x:%02x:%02x:%02x:%02x:%02x static %02x:%02x:%02x:%02x:%02x:%02x",
+		bt_dev_dbg(hdev, "DIAG power_on close: rfkill=%u unconf=%u bdaddr %02x:%02x:%02x:%02x:%02x:%02x static %02x:%02x:%02x:%02x:%02x:%02x",
 			    hci_dev_test_flag(hdev, HCI_RFKILLED),
 			    hci_dev_test_flag(hdev, HCI_UNCONFIGURED),
 			    hdev->bdaddr.b[0], hdev->bdaddr.b[1], hdev->bdaddr.b[2],
