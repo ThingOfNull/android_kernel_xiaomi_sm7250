@@ -790,9 +790,9 @@ static const struct regval ov16a1q_4656x3496_30fps_regs[] = {
 	{0x37d1, 0x0010},
 	{0x37db, 0x0008},
 	{0x3808, 0x0012},
-	{0x3809, 0x0000},
+	{0x3809, 0x0030},
 	{0x380a, 0x000d},
-	{0x380b, 0x0080},
+	{0x380b, 0x00a8},
 	{0x380c, 0x0003},
 	{0x380d, 0x0052},
 	{0x380e, 0x000f},
@@ -966,8 +966,8 @@ static const struct regval ov16a1q_2328x1748_30fps_regs[] = {
 static const struct ov16a1q_mode supported_modes[] = {
 	{
 		.bus_fmt = MEDIA_BUS_FMT_SBGGR10_1X10,
-		.width = 4608,
-		.height = 3456,
+		.width = 4656,
+		.height = 3496,
 		.max_fps = {
 			.numerator = 10000,
 			.denominator = 300000,
