@@ -597,7 +597,8 @@
 		vdd-l7-supply = <&vreg_bob>;
 
 		pinctrl-names = "default";
-		pinctrl-0 = <&pm8008_int_default &pm8008_reset_default>;
+		/* gpio44 is owned by reset-gpios; claiming it via pinctrl too fails (-22) */
+		pinctrl-0 = <&pm8008_int_default>;
 
 		gpio-controller;
 		#gpio-cells = <2>;
@@ -938,6 +939,10 @@
 };
 
 /* ---- Camera: OV8856 8M ultrawide on CSIPHY2 / CCI1 ---- */
+&camcc {
+	status = "okay";
+};
+
 &camss {
 	/* CSIPHY v1.2.2 rail: 4.19 lito-camera.dtsi mipi-csi-vdd = L5A. */
 	vdda-phy-supply = <&vreg_l5a_0p875>;
