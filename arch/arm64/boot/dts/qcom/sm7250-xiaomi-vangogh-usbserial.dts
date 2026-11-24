@@ -459,6 +459,10 @@
 	 */
 	cam_census: cam-census {
 		compatible = "vangogh,cam-census";
+		/* Disabled for the ov8856 bring-up boot: the sensor node below
+		 * claims the same tlmm gpio30 reset, and two users make gpiolib
+		 * mark it SHARED (gpiod_get -ENOENT). */
+		status = "disabled";
 
 		rail-names = "vio", "vio-macro", "vio-tele",
 			     "vana", "vana-front", "vana-macro", "vana-tele",
@@ -1225,13 +1229,10 @@
 	ov8856: camera@10 {
 		compatible = "ovti,ov8856";
 		reg = <0x10>;
-		/* Disabled for the cam-census boot: this node and /cam-census
-		 * both name tlmm gpio30 as a reset line, and gpiolib's
-		 * shared-GPIO scan then marks gpio30 SHARED, so no consumer
-		 * can request it (-ENOENT). Re-enable when the ov8856 driver
-		 * is brought up and the census node is removed.
-		 */
-		status = "disabled";
+		/* Enabled for the ov8856 bring-up boot; the cam-census node
+		 * that competed for gpio30 is disabled there (a GPIO with two
+		 * DT users is marked SHARED and cannot be requested). */
+		status = "okay";
 
 		clocks = <&camcc CAMCC_MCLK3_CLK>;
 		clock-names = "xvclk";

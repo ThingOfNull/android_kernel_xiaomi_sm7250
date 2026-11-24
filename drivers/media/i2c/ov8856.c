@@ -1711,6 +1711,7 @@ static int ov8856_identify_module(struct ov8856 *ov8856)
 		return -ENXIO;
 	}
 
+	dev_info(ov8856->dev, "DIAG chip id=%06x (match)\n", val);
 	ov8856->identified = true;
 
 	return 0;
