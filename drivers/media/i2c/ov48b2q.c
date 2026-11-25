@@ -61,6 +61,21 @@
 #define OV48B2Q_REG_CHIP_ID		0x300a
 #define OV48B2Q_CHIP_ID			0x564842
 
+/* Diagnostic hold after a failed chip-id probe, so the rails and MCLK stay
+ * up long enough for an external CCI bus census (i2cdetect/i2ctransfer).
+ */
+static unsigned int hold_ms;
+module_param(hold_ms, uint, 0644);
+MODULE_PARM_DESC(hold_ms, "Keep power on after a failed chip-id probe (ms)");
+
+/* Logical level driven on the reset pad to release the sensor.  The OV
+ * XSHUTDOWN pad is active low, so the default 1 means "drive the pad high";
+ * 0 drives it low, for boards that wire reset active high.
+ */
+static unsigned int reset_release_level = 1;
+module_param(reset_release_level, uint, 0644);
+MODULE_PARM_DESC(reset_release_level, "Logical level that releases reset");
+
 #define OV48B2Q_REG_SW_RESET		0x0103
 #define OV48B2Q_REG_MODE_SELECT		0x0100
 #define OV48B2Q_MODE_STANDBY		0x00
@@ -889,6 +904,7 @@ struct ov48b2q {
 	struct regulator *dovdd;
 	struct regulator *dvdd;
 	struct regulator *dvdd_in;
+	struct regulator *vdd2;
 
 	bool identified;
 };
@@ -1167,12 +1183,14 @@ static int ov48b2q_power_off(struct device *dev)
 	struct v4l2_subdev *sd = dev_get_drvdata(dev);
 	struct ov48b2q *ov48b2q = to_ov48b2q(sd);
 
-	/* Reset line is declared GPIO_ACTIVE_HIGH in the DT and the driver
-	 * drives a logical 0 to assert it (OV XSHUTDOWN is active low). */
+	/* Assert reset by driving the opposite of the release level. */
 	if (ov48b2q->reset_gpio)
-		gpiod_set_value_cansleep(ov48b2q->reset_gpio, 0);
+		gpiod_set_value_cansleep(ov48b2q->reset_gpio,
+					 !reset_release_level);
 	if (ov48b2q->imgclk)
 		clk_disable_unprepare(ov48b2q->imgclk);
+	if (ov48b2q->vdd2)
+		regulator_disable(ov48b2q->vdd2);
 	if (ov48b2q->dvdd)
 		regulator_disable(ov48b2q->dvdd);
 	if (ov48b2q->avdd)
@@ -1206,6 +1224,7 @@ static void ov48b2q_diag_rails(struct device *dev, struct ov48b2q *ov48b2q)
 		{ "avdd  (gpio56 LDO 2.8V)", ov48b2q->avdd },
 		{ "dvdd  (gpio11 LDO 1.15V)", ov48b2q->dvdd },
 		{ "dvdd input (S8C)", ov48b2q->dvdd_in },
+		{ "vdd2  (L9C 3.1V)", ov48b2q->vdd2 },
 	};
 	unsigned int i;
 
@@ -1230,7 +1249,7 @@ static void ov48b2q_diag_rails(struct device *dev, struct ov48b2q *ov48b2q)
 
 static void ov48b2q_diag_pins(struct device *dev)
 {
-	static const unsigned int pins[] = { 11, 29 };
+	static const unsigned int pins[] = { 11, 13, 29 };
 	void __iomem *tlmm;
 	unsigned int p;
 	int i;
@@ -1253,6 +1272,7 @@ static void ov48b2q_diag_pins(struct device *dev)
 		dev_info(dev,
 			 "DIAG tlmm gpio%u (%s) io@0x%05x ones=%u/%u last=0x%08x\n",
 			 pins[p], pins[p] == 11 ? "wide DVDD LDO enable" :
+			 pins[p] == 13 ? "MCLK0 out (19.2 MHz)" :
 			 "wide reset", off, ones, OV48B2Q_TLMM_SAMPLES, v);
 	}
 
@@ -1296,24 +1316,40 @@ static int ov48b2q_power_on(struct device *dev)
 			goto err_avdd;
 		}
 	}
+	/* 4.19 cam_v_custom1 = L9C 3.1 V, after cam_vdig. */
+	if (ov48b2q->vdd2) {
+		ret = regulator_enable(ov48b2q->vdd2);
+		if (ret < 0) {
+			dev_err(dev, "failed to enable vdd2: %d", ret);
+			goto err_dvdd;
+		}
+	}
 	usleep_range(1000, 1100);
 
 	if (ov48b2q->imgclk) {
 		ret = clk_prepare_enable(ov48b2q->imgclk);
 		if (ret < 0) {
 			dev_err(dev, "failed to enable imgclk: %d", ret);
-			goto err_dvdd;
+			goto err_vdd2;
 		}
 	}
 	usleep_range(1000, 1100);
 
-	/* Logical 1 releases the reset pad (see power_off()). */
-	if (ov48b2q->reset_gpio)
-		gpiod_set_value_cansleep(ov48b2q->reset_gpio, 1);
+	/* Pulse reset, then drive the release level (see power_off()). */
+	if (ov48b2q->reset_gpio) {
+		gpiod_set_value_cansleep(ov48b2q->reset_gpio,
+					 !reset_release_level);
+		usleep_range(1000, 2000);
+		gpiod_set_value_cansleep(ov48b2q->reset_gpio,
+					 reset_release_level);
+	}
 	msleep(50);
 
 	return 0;
 
+err_vdd2:
+	if (ov48b2q->vdd2)
+		regulator_disable(ov48b2q->vdd2);
 err_dvdd:
 	if (ov48b2q->dvdd)
 		regulator_disable(ov48b2q->dvdd);
@@ -1750,6 +1786,15 @@ static void ov48b2q_get_hwcfg(struct ov48b2q *ov48b2q, struct device *dev)
 			PTR_ERR(ov48b2q->dvdd_in));
 		ov48b2q->dvdd_in = NULL;
 	}
+
+	/* Vendor cam_v_custom1 = L9C 3.1 V; optional so boards without it
+	 * still probe. */
+	ov48b2q->vdd2 = devm_regulator_get_optional(dev, "vdd2");
+	if (IS_ERR(ov48b2q->vdd2)) {
+		dev_dbg(dev, "could not get regulator vdd2: %ld",
+			PTR_ERR(ov48b2q->vdd2));
+		ov48b2q->vdd2 = NULL;
+	}
 }
 
 static int ov48b2q_probe(struct i2c_client *client)
@@ -1784,6 +1829,11 @@ static int ov48b2q_probe(struct i2c_client *client)
 		 * gpio11 DVDD switch enable and the gpio29 reset line.
 		 */
 		ov48b2q_diag(&client->dev, ov48b2q);
+		if (hold_ms) {
+			dev_info(&client->dev,
+				 "DIAG holding power for %u ms\n", hold_ms);
+			msleep(hold_ms);
+		}
 		goto probe_error_power_down;
 	}
 

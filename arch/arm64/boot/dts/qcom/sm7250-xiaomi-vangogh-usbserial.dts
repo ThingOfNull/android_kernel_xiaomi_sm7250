@@ -1349,6 +1349,8 @@
 		/* Input of the gpio11 DVDD switch; read back by the driver's
 		 * chip-id-failure diagnostics. */
 		dvdd-in-supply = <&vreg_s8c_1p35>;
+		/* 4.19 cam_v_custom1 = L9C 3.1 V on this module. */
+		vdd2-supply = <&vreg_l9c_2p7>;
 
 		pinctrl-names = "default";
 		pinctrl-0 = <&cam_mclk0_default>;
