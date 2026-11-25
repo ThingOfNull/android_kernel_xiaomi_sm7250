@@ -3,7 +3,7 @@
 
 &{/chosen} {
 	/delete-property/ stdout-path;
-	bootargs = "panic=10 oops=panic vg.beacon=180 androidboot.selinux=permissive androidboot.hardware=qcom androidboot.fstab_suffix=qcom androidboot.usbcontroller=a600000.dwc3 androidboot.verifiedbootstate=orange androidboot.vbmeta.device_state=unlocked androidboot.init_fatal_reboot_target=bootloader";
+	bootargs = "panic=10 oops=panic androidboot.selinux=permissive androidboot.hardware=qcom androidboot.fstab_suffix=qcom androidboot.usbcontroller=a600000.dwc3 androidboot.verifiedbootstate=orange androidboot.vbmeta.device_state=unlocked androidboot.init_fatal_reboot_target=bootloader";
 };
 
 /* Only the three USB2 PHY supplies, with the Vangogh 4.19 ranges. */

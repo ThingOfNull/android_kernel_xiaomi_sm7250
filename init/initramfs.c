@@ -717,16 +717,12 @@ static void __init populate_initrd_image(char *err)
 }
 #endif /* CONFIG_BLK_DEV_RAM */
 
-extern void __init vg_stage_beacon(unsigned int off);
-
 static void __init unpack_initramfs(async_cookie_t cookie)
 {
-	vg_stage_beacon(20);
 	/* Load the built in initramfs */
 	char *err = unpack_to_rootfs(__initramfs_start, __initramfs_size);
 	if (err)
 		panic_show_mem("%s", err); /* Failed to decompress INTERNAL initramfs */
-	vg_stage_beacon(50);
 
 	if (!initrd_start || IS_ENABLED(CONFIG_INITRAMFS_FORCE))
 		return;
@@ -737,7 +733,6 @@ static void __init unpack_initramfs(async_cookie_t cookie)
 		printk(KERN_INFO "Unpacking initramfs...\n");
 
 	err = unpack_to_rootfs((char *)initrd_start, initrd_end - initrd_start);
-	vg_stage_beacon(80);
 	if (err) {
 #ifdef CONFIG_BLK_DEV_RAM
 		populate_initrd_image(err);
@@ -770,7 +765,6 @@ static void __init do_populate_rootfs(void *unused, async_cookie_t cookie)
 	initrd_end = 0;
 
 	init_flush_fput();
-	vg_stage_beacon(110);
 }
 
 static ASYNC_DOMAIN_EXCLUSIVE(initramfs_domain);

@@ -13,9 +13,6 @@
 #include <linux/platform_device.h>
 #include <linux/watchdog.h>
 
-/* Set by the vangogh.reboot=<secs> cmdline parsing in init/main.c. */
-extern unsigned int vg_reboot_period;
-
 enum wdt_reg {
 	WDT_RST,
 	WDT_EN,
@@ -346,22 +343,9 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	 * If WDT is already running, call WDT start which
 	 * will stop the WDT, set timeouts as bootloader
 	 * might use different ones and set running bit
-	 * to inform the WDT subsystem to ping the WDT.
-	 *
-	 * vangogh.reboot=<secs> (unattended bring-up): arm the APSS WDT with
-	 * that timeout and deliberately do NOT set WDOG_HW_RUNNING, so the
-	 * watchdog core never pings it.  The hardware then resets the SoC at
-	 * the deadline no matter what the kernel is doing, which the
-	 * software beacon cannot do once softirqs/workqueues are wedged
-	 * (2026-11-18: the 120s per-CPU deadline timer never fired).
+	 * to inform the WDT subsystem to ping the WDT
 	 */
-	if (vg_reboot_period && of_machine_is_compatible("xiaomi,vangogh")) {
-		wdt->wdd.timeout = min(wdt->wdd.max_timeout, vg_reboot_period);
-		qcom_wdt_start(&wdt->wdd);
-		pr_emerg("QCOM-WDT: unconditional %us deadline armed (no pings)\n",
-			 wdt->wdd.timeout);
-	} else if (qcom_wdt_is_running(&wdt->wdd) ||
-		   of_machine_is_compatible("xiaomi,vangogh")) {
+	if (qcom_wdt_is_running(&wdt->wdd)) {
 		qcom_wdt_start(&wdt->wdd);
 		set_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
 	}
