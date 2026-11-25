@@ -1239,6 +1239,17 @@
 				remote-endpoint = <&ov8856_ep>;
 			};
 		};
+
+		port@3 {
+			/* Wide OV48B2Q: 4-lane D-PHY (vendor-bin laneAssign
+			 * 0x3210), csiphy-sd-index 3 in the vendor 4.19 DT. */
+			camss_csiphy3_ep: endpoint {
+				clock-lanes = <7>;
+				data-lanes = <0 1 2 3>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&ov48b2q_ep>;
+			};
+		};
 	};
 };
 
@@ -1300,6 +1311,59 @@
 
 &cci1 {
 	status = "okay";
+};
+
+&cci0_i2c1 {
+	/*
+	 * Wide (main) camera: OmniVision OV48B2Q, 48 MP, 4-lane.
+	 * 4.19 qcom,cam-sensor@0: cci-device 0 / cci-master 1, csiphy 3,
+	 * CAM_CC_MCLK0 19.2 MHz (tlmm gpio13), reset tlmm gpio29,
+	 * cam_vio = L6P 1.8 V, cam_vana = camera_vana_2p8 (gpio56 LDO),
+	 * cam_vdig = camera_wide_dvdd_1p15 (gpio11 LDO, vin = S8C),
+	 * cam_v_custom1 = L9C 3.1 V (shared, always on).
+	 *
+	 * The width DVDD switch's vin-supply reference is what makes the
+	 * regulator core enable PM8150L S8C (vreg_s8c_1p35) when the sensor
+	 * powers up; the 7.3 DT has no other consumer that would keep it on
+	 * unconditionally.
+	 */
+	ov48b2q: camera@36 {
+		compatible = "ovti,ov48b2q";
+		/* OV48B default 7-bit SCCB address.  The wide module has never
+		 * ACKed on the bus, so this is the datasheet default rather
+		 * than a value read back from hardware. */
+		reg = <0x36>;
+		status = "okay";
+
+		clocks = <&camcc CAMCC_MCLK0_CLK>;
+		clock-names = "xvclk";
+		clock-frequency = <19200000>;
+
+		/* Reset is ACTIVE_HIGH in this DT: the driver drives a logical
+		 * 0 to assert it and a logical 1 to release it. */
+		reset-gpios = <&tlmm 29 GPIO_ACTIVE_HIGH>;
+
+		dovdd-supply = <&vreg_l6p_1p8>;
+		avdd-supply = <&camera_vana_2p8>;
+		dvdd-supply = <&camera_wide_dvdd_1p15>;
+		/* Input of the gpio11 DVDD switch; read back by the driver's
+		 * chip-id-failure diagnostics. */
+		dvdd-in-supply = <&vreg_s8c_1p35>;
+
+		pinctrl-names = "default";
+		pinctrl-0 = <&cam_mclk0_default>;
+
+		port {
+			ov48b2q_ep: endpoint {
+				/* 685 MHz link: vendor mode mipi_pixel_rate
+				 * 548 Mpix/s over four RAW10 lanes
+				 * (548e6 * 10 / 4 / 2). */
+				link-frequencies = /bits/ 64 <685000000>;
+				data-lanes = <1 2 3 4>;
+				remote-endpoint = <&camss_csiphy3_ep>;
+			};
+		};
+	};
 };
 
 &cci1_i2c0 {

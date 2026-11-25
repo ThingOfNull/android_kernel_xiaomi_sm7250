@@ -490,6 +490,22 @@ config VIDEO_OV16A1Q
 	  To compile this driver as a module, choose M here: the
 	  module will be called ov16a1q.
 
+config VIDEO_OV48B2Q
+	tristate "OmniVision OV48B2Q sensor support"
+	depends on I2C && VIDEO_DEV
+	select MEDIA_CONTROLLER
+	select VIDEO_V4L2_SUBDEV_API
+	select V4L2_FWNODE
+	help
+	  This is a Video4Linux2 sensor driver for the OmniVision
+	  OV48B2Q 48 MP camera sensor (wide camera on the Xiaomi
+	  Mi 10 Lite Zoom / SM7250 "vangogh").  The 19.2 MHz global
+	  and 4000x3000 register tables come from the vendor sensor
+	  module data.
+
+	  To compile this driver as a module, choose M here: the
+	  module will be called ov48b2q.
+
 config VIDEO_OV2640
 	tristate "OmniVision OV2640 sensor support"
 	help
