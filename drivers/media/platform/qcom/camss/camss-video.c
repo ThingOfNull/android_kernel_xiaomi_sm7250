@@ -7,6 +7,7 @@
  * Copyright (c) 2013-2015, The Linux Foundation. All rights reserved.
  * Copyright (C) 2015-2018 Linaro Ltd.
  */
+#include <linux/pm_runtime.h>
 #include <linux/slab.h>
 #include <media/media-entity.h>
 #include <media/v4l2-dev.h>
@@ -240,10 +241,23 @@ static int video_prepare_streaming(struct vb2_queue *q)
 	struct video_device *vdev = &video->vdev;
 	int ret;
 
+	/*
+	 * The sensor's xvclk (camcc MCLK) enable needs the camera clock
+	 * controller GDSC powered, which is gated by this device's runtime PM.
+	 * start_streaming resumes it only after the sensor s_power below has
+	 * already run, so resume it first here.
+	 */
+	ret = pm_runtime_resume_and_get(video->camss->dev);
+	if (ret < 0) {
+		dev_err(video->camss->dev, "Failed to resume camss: %d\n", ret);
+		return ret;
+	}
+
 	ret = v4l2_pipeline_pm_get(&vdev->entity);
 	if (ret < 0) {
 		dev_err(video->camss->dev, "Failed to power up pipeline: %d\n",
 			ret);
+		pm_runtime_put(video->camss->dev);
 	}
 
 	return ret;
@@ -338,6 +352,7 @@ static void video_unprepare_streaming(struct vb2_queue *q)
 	struct video_device *vdev = &video->vdev;
 
 	v4l2_pipeline_pm_put(&vdev->entity);
+	pm_runtime_put(video->camss->dev);
 }
 
 static const struct vb2_ops msm_video_vb2_q_ops = {
