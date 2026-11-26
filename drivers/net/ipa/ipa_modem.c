@@ -11,6 +11,7 @@
 #include <linux/netdevice.h>
 #include <linux/pm_runtime.h>
 #include <linux/skbuff.h>
+#include <linux/uaccess.h>
 #include <net/pkt_sched.h>
 
 #include <linux/remoteproc/qcom_rproc.h>
@@ -209,10 +210,66 @@ void ipa_modem_skb_rx(struct net_device *netdev, struct sk_buff *skb)
 	}
 }
 
+/*
+ * Subset of the downstream rmnet_ipa private ioctls queried by the vendor
+ * data-call daemon before it binds a mux channel to the IPA data port.
+ */
+#define IPA_RMNET_IOCTL_SET_LLP_IP	(SIOCDEVPRIVATE + 2)
+#define IPA_RMNET_IOCTL_EXTENDED	(SIOCDEVPRIVATE + 13)
+#define IPA_RMNET_EXT_GET_EPID		0x0003
+#define IPA_RMNET_EXT_GET_EP_PAIR	0x0010
+
+struct ipa_rmnet_ioctl_extended {
+	u32 extended_ioctl;
+	union {
+		u32 data;
+		struct {
+			u32 consumer_pipe_num;
+			u32 producer_pipe_num;
+		} ep_pair;
+		u8 raw[20];
+	} u;
+};
+
+static int ipa_siocdevprivate(struct net_device *netdev, struct ifreq *ifr,
+			      void __user *data, int cmd)
+{
+	struct ipa_priv *priv = netdev_priv(netdev);
+	struct ipa_rmnet_ioctl_extended ext;
+
+	switch (cmd) {
+	case IPA_RMNET_IOCTL_SET_LLP_IP:
+		/* The modem netdev only carries raw IP (QMAP) frames */
+		return 0;
+	case IPA_RMNET_IOCTL_EXTENDED:
+		if (copy_from_user(&ext, data, sizeof(ext)))
+			return -EFAULT;
+		switch (ext.extended_ioctl) {
+		case IPA_RMNET_EXT_GET_EPID:
+			/* The embedded data port is always interface 1 */
+			ext.u.data = 1;
+			break;
+		case IPA_RMNET_EXT_GET_EP_PAIR:
+			/* Consumer is the AP->modem endpoint, producer modem->AP */
+			ext.u.ep_pair.consumer_pipe_num = priv->tx->endpoint_id;
+			ext.u.ep_pair.producer_pipe_num = priv->rx->endpoint_id;
+			break;
+		default:
+			return -EOPNOTSUPP;
+		}
+		if (copy_to_user(data, &ext, sizeof(ext)))
+			return -EFAULT;
+		return 0;
+	default:
+		return -EOPNOTSUPP;
+	}
+}
+
 static const struct net_device_ops ipa_modem_ops = {
-	.ndo_open	= ipa_open,
-	.ndo_stop	= ipa_stop,
-	.ndo_start_xmit	= ipa_start_xmit,
+	.ndo_open		= ipa_open,
+	.ndo_stop		= ipa_stop,
+	.ndo_start_xmit		= ipa_start_xmit,
+	.ndo_siocdevprivate	= ipa_siocdevprivate,
 };
 
 /** ipa_modem_netdev_setup() - netdev setup function for the modem */
