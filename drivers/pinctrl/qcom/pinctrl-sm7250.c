@@ -1422,6 +1422,8 @@ static const unsigned int sm7250_used_gpios[] = {
 	/* 指纹: 63,121；充电: bq25970 irq=64、smb5 vbus=67；onewire=66；
 	 * BT sw-ctrl=73；SIM tray=82 */
 	63, 64, 66, 67, 73, 82,
+	/* AW8624 haptic reset (vendor DT reset-gpio = <&tlmm 26 0>) */
+	26,
 };
 
 static int sm7250_init_valid_mask(struct gpio_chip *gc,
