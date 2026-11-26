@@ -446,7 +446,7 @@ static int cci_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 		goto err;
 
 	for (i = 0; i < num; i++) {
-		dev_info(cci->dev, "DIAG xfer m%d addr=%#x len=%u flags=%#x\n",
+		dev_dbg(cci->dev, "DIAG xfer m%d addr=%#x len=%u flags=%#x\n",
 			 cci_master->master, msgs[i].addr, msgs[i].len,
 			 msgs[i].flags);
 		if (msgs[i].flags & I2C_M_RD)

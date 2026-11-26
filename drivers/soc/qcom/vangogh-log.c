@@ -15,6 +15,7 @@
 
 #include <linux/blkdev.h>
 #include <linux/buffer_head.h>
+#include <linux/crc32.h>
 #include <linux/dcache.h>
 #include <linux/delay.h>
 #include <linux/device/class.h>
@@ -39,7 +40,7 @@
 #define VLOG_MISC_LABEL		"misc"
 #define VLOG_MISC_OFFSET	(64 * 1024)
 #define VLOG_MISC_BLOCK		4096
-#define VLOG_LOG_MAX		(3 * 1024 * 1024)
+#define VLOG_LOG_MAX		(1 * 1024 * 1024)
 #define VLOG_RUNS_MAX		20
 #define VLOG_LINE_MAX		1024
 
@@ -54,6 +55,13 @@ static char *vlog_buf;
 static size_t vlog_len;
 static char vlog_line[VLOG_LINE_MAX];
 static struct delayed_work vlog_dwork;
+static struct workqueue_struct *vlog_wq;
+/* Skip a periodic misc write when the snapshot is byte-identical to the last
+ * one written: the log is unchanged, so the sync write would only wear the
+ * eMMC.  crc32 over the snapshot detects this even after the ring wrapped. */
+static size_t vlog_last_len;
+static u32 vlog_last_crc;
+static bool vlog_have_last;
 static unsigned int vlog_runs;
 static unsigned int vlog_first_ms = 20000;
 static unsigned int vlog_interval_ms = 30000;
@@ -147,17 +155,27 @@ static void vlog_capture(void)
 	}
 }
 
-static void vlog_write_misc(void)
+static void vlog_write_misc(bool force)
 {
 	struct file *bdev_file;
 	struct block_device *bdev;
 	struct buffer_head *bh;
 	dev_t devt;
 	size_t total, off, blk;
+	u32 crc;
 
 	if (!vlog_buf || !vlog_len) {
-		pr_emerg("VLOG: nothing to dump (buf=%d len=%zu)\n",
+		pr_debug("VLOG: nothing to dump (buf=%d len=%zu)\n",
 			 !!vlog_buf, vlog_len);
+		return;
+	}
+
+	total = min_t(size_t, vlog_len, VLOG_LOG_MAX);
+	crc = crc32(0, vlog_buf, total);
+	if (!force && vlog_have_last && total == vlog_last_len &&
+	    crc == vlog_last_crc) {
+		pr_debug("VLOG: snapshot unchanged (%zu bytes), skip write\n",
+			 total);
 		return;
 	}
 
@@ -175,7 +193,6 @@ static void vlog_write_misc(void)
 	}
 	bdev = file_bdev(bdev_file);
 
-	total = min_t(size_t, vlog_len, VLOG_LOG_MAX);
 	blk = VLOG_MISC_OFFSET / VLOG_MISC_BLOCK;
 
 	bh = __getblk(bdev, blk, VLOG_MISC_BLOCK);
@@ -207,7 +224,10 @@ static void vlog_write_misc(void)
 		off += n;
 	}
 	blkdev_issue_flush(bdev);
-	pr_emerg("VLOG: dumped %zu bytes of kmsg to misc\n", total);
+	vlog_last_len = total;
+	vlog_last_crc = crc;
+	vlog_have_last = true;
+	pr_info("VLOG: dumped %zu bytes of kmsg to misc\n", total);
 
 out_close:
 	bdev_release(bdev_file);
@@ -217,12 +237,12 @@ static void vlog_dump_fn(struct work_struct *work)
 {
 	mutex_lock(&vlog_lock);
 	vlog_capture();
-	vlog_write_misc();
+	vlog_write_misc(false);
 	mutex_unlock(&vlog_lock);
 
 	if (vlog_runs < vlog_runs_max) {
 		vlog_runs++;
-		queue_delayed_work(system_unbound_wq, &vlog_dwork,
+		queue_delayed_work(vlog_wq, &vlog_dwork,
 				   msecs_to_jiffies(vlog_interval_ms));
 	}
 }
@@ -237,7 +257,7 @@ static int vlog_reboot_notifier(struct notifier_block *nb,
 		 data ? (char *)data : "?");
 	mutex_lock(&vlog_lock);
 	vlog_capture();
-	vlog_write_misc();
+	vlog_write_misc(true);
 	mutex_unlock(&vlog_lock);
 	return NOTIFY_DONE;
 }
@@ -268,7 +288,7 @@ static void vlog_panic_dump(struct kmsg_dumper *dumper,
 	 */
 	if (irqs_disabled() || in_atomic())
 		return;
-	vlog_write_misc();
+	vlog_write_misc(true);
 }
 
 static struct kmsg_dumper vlog_dumper = {
@@ -819,7 +839,7 @@ static void vg_task_fn(struct work_struct *work)
 	vg_dump_tasks();
 
 	if (++vg_task_runs_done < vg_task_runs_max)
-		queue_delayed_work(system_unbound_wq, &vg_task_dwork,
+		queue_delayed_work(vlog_wq, &vg_task_dwork,
 				   msecs_to_jiffies(vg_task_interval_ms));
 }
 
@@ -878,18 +898,27 @@ static int __init vlog_init(void)
 	if (!vlog_buf)
 		return -ENOMEM;
 
+	/*
+	 * A dedicated workqueue, not system_unbound_wq: the latter is deprecated
+	 * and enqueuing on it triggers a "deprecated workqueue" splat.  A single
+	 * max_active slot also keeps the dumps serialised alongside vlog_lock.
+	 */
+	vlog_wq = alloc_workqueue("vlog", 0, 1);
+	if (!vlog_wq)
+		vlog_wq = system_wq;
+
 	INIT_DELAYED_WORK(&vlog_dwork, vlog_dump_fn);
 	register_reboot_notifier(&vlog_reboot_nb);
 	vlog_dumper.dump = vlog_panic_dump;
 	kmsg_dump_register(&vlog_dumper);
-	queue_delayed_work(system_unbound_wq, &vlog_dwork,
+	queue_delayed_work(vlog_wq, &vlog_dwork,
 			   msecs_to_jiffies(vlog_first_ms));
 	pr_info("VLOG: armed, first dump in %u ms, interval %u ms\n",
 		vlog_first_ms, vlog_interval_ms);
 
 	if (vg_task_runs_max) {
 		INIT_DELAYED_WORK(&vg_task_dwork, vg_task_fn);
-		queue_delayed_work(system_unbound_wq, &vg_task_dwork,
+		queue_delayed_work(vlog_wq, &vg_task_dwork,
 				   msecs_to_jiffies(vg_task_first_ms));
 		pr_info("VGTASK: armed, first in %u ms, interval %u ms, runs %u\n",
 			vg_task_first_ms, vg_task_interval_ms, vg_task_runs_max);
@@ -897,7 +926,7 @@ static int __init vlog_init(void)
 
 	if (vg_replay_ms) {
 		INIT_DELAYED_WORK(&vg_replay_dwork, vg_replay_fn);
-		queue_delayed_work(system_unbound_wq, &vg_replay_dwork,
+		queue_delayed_work(vlog_wq, &vg_replay_dwork,
 				   msecs_to_jiffies(vg_replay_ms));
 		pr_info("VGREPLAY: armed in %u ms\n", vg_replay_ms);
 	}
