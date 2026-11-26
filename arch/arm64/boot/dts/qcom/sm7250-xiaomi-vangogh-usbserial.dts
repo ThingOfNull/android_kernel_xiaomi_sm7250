@@ -2,6 +2,7 @@
 /dts-v1/;
 
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/media/video-interfaces.h>
 #include <dt-bindings/interrupt-controller/irq.h>
 #include <dt-bindings/sound/qcom,q6afe.h>
@@ -1005,6 +1006,41 @@
 				regulator-min-microvolt = <800000>;
 				regulator-max-microvolt = <5400000>;
 				qcom,swire-control;
+			};
+		};
+	};
+};
+
+/*
+ * PM8150L second SPMI slave: on vangogh the flash LED module sits on SID 5,
+ * as in the vendor 4.19 "qcom,pm8150l@5" node, while sm7250.dtsi only models
+ * the SID 4 half (gpio/vadc/AB-IBB).  The LPG, WLED and LCDB blocks that
+ * share this slave are intentionally not added here.
+ */
+&spmi_bus {
+	pmic@5 {
+		compatible = "qcom,spmi-pmic";
+		reg = <0x5 SPMI_USID>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		led-controller@d300 {
+			compatible = "qcom,pm8150l-flash-led", "qcom,spmi-flash-led";
+			reg = <0xd300>;
+
+			/*
+			 * Channels 1 and 2 are ganged behind the single white
+			 * flash LED (vendor switch2, led-mask = 3).  Currents
+			 * are the vendor 4.19 values: torch 2 x 300 mA,
+			 * flash 2 x 1000 mA, 1280 ms flash timeout.
+			 */
+			led-0 {
+				function = LED_FUNCTION_FLASH;
+				color = <LED_COLOR_ID_WHITE>;
+				led-sources = <1>, <2>;
+				led-max-microamp = <600000>;
+				flash-max-microamp = <2000000>;
+				flash-max-timeout-us = <1280000>;
 			};
 		};
 	};
