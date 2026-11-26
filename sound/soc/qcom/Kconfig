@@ -171,6 +171,18 @@ config SND_SOC_QDSP6
 	 audio drivers. This includes q6asm, q6adm,
 	 q6afe interfaces to DSP using apr.
 
+config SND_SOC_QCOM_ELLIPTIC
+	tristate "Elliptic Labs ultrasound proximity sensor interface"
+	depends on SND_SOC_QDSP6_AFE
+	depends on SND_SOC_QDSP6_AFE_DAI
+	help
+	  Say Y or M here to enable the Elliptic Labs ultrasound proximity
+	  sensor interface used on Xiaomi vangogh (Mi 10 Lite Zoom).  The
+	  driver exposes /dev/elliptic0, the /sys/elliptic/engine sysfs
+	  attributes and the "Ultrasound ..." ALSA mixer controls used by
+	  the vendor sensors HAL, and forwards engine parameters to the
+	  ADSP ultrasound module through q6afe.
+
 config SND_SOC_MSM8996
 	tristate "SoC Machine driver for MSM8996 and APQ8096 boards"
 	depends on QCOM_APR

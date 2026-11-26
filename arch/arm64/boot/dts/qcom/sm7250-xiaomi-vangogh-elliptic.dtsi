@@ -1,0 +1,43 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Elliptic Labs ultrasound proximity sensor audio paths.
+ *
+ * The vendor 4.19 kernel drives the ADSP ultrasound engine on AFE port
+ * TX_CODEC_DMA_TX_4 (0xB039) while the engine's own playback path uses
+ * RX_CODEC_DMA_RX_1.  Neither port had a DAI link in the mainline
+ * vangogh device tree, so the ports could not be opened at all.
+ *
+ * These links mirror the vendor audio_platform_info entries.  On the
+ * codec side the mainline wcd938x driver only exposes AIF1, so both
+ * links reuse the existing AIF1 capture/playback SoundWire macros.
+ *
+ * Included by sm7250-xiaomi-vangogh-usbserial.dts via the &sound label.
+ */
+
+&sound {
+	us-capture-dai-link {
+		link-name = "UltraSound Capture";
+		cpu {
+			sound-dai = <&q6afedai TX_CODEC_DMA_TX_4>;
+		};
+		codec {
+			sound-dai = <&wcd9385 1 &swr2 0 &txmacro 0>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+
+	us-playback-dai-link {
+		link-name = "UltraSound Playback";
+		cpu {
+			sound-dai = <&q6afedai RX_CODEC_DMA_RX_1>;
+		};
+		codec {
+			sound-dai = <&wcd9385 0 &swr1 0 &rxmacro 0>;
+		};
+		platform {
+			sound-dai = <&q6routing>;
+		};
+	};
+};

@@ -106,7 +106,7 @@
 
 	/* ASoC card: WCD Playback / WCD Capture / VA Capture only.
 	 * There is intentionally no WSA/spkr DAI link. */
-	sound {
+	sound: sound {
 		compatible = "qcom,sm7250-sndcard";
 		model = "Xiaomi Mi 10 Lite Zoom (Vangogh) WCD9385";
 
@@ -1709,3 +1709,6 @@
 &q6cvp {
 	status = "okay";
 };
+
+/* Must come after the &sound node above: dtc resolves &label at parse time. */
+#include "sm7250-xiaomi-vangogh-elliptic.dtsi"

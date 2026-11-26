@@ -28,8 +28,12 @@
 #define AFE_PORT_CMD_DEVICE_START	0x000100E5
 #define AFE_PORT_CMD_DEVICE_STOP	0x000100E6
 #define AFE_PORT_CMD_SET_PARAM_V2	0x000100EF
+#define AFE_PSEUDOPORT_CMD_START	0x000100cf
+#define AFE_PSEUDOPORT_CMD_STOP		0x000100d0
 #define AFE_SVC_CMD_SET_PARAM		0x000100f3
 #define AFE_PORT_CMDRSP_GET_PARAM_V2	0x00010106
+/* Unsolicited Elliptic Labs ultrasound engine payload (vendor AFE opcode). */
+#define AFE_ULTRASOUND_OPCODE		0x0ff10204
 #define AFE_PARAM_ID_HDMI_CONFIG	0x00010210
 #define AFE_MODULE_AUDIO_DEV_INTERFACE	0x0001020C
 #define AFE_MODULE_TDM			0x0001028A
@@ -387,6 +391,12 @@
 #define AFE_CMD_RESP_NONE	1
 #define AFE_CLK_TOKEN		1024
 
+/*
+ * APR token used by the Elliptic Labs ultrasound engine.  It must not
+ * collide with an AFE port index (0 .. AFE_PORT_MAX) or AFE_CLK_TOKEN.
+ */
+#define AFE_US_TOKEN		0x5553
+
 struct q6afe {
 	struct apr_device *apr;
 	struct device *dev;
@@ -396,7 +406,16 @@ struct q6afe {
 	wait_queue_head_t wait;
 	struct list_head port_list;
 	spinlock_t port_list_lock;
+	/* Elliptic Labs ultrasound engine (see q6afe_ultrasound_set_param()) */
+	struct aprv2_ibasic_rsp_result_t us_result;
+	wait_queue_head_t us_wait;
+	int (*us_cb)(const void *payload, u32 size);
 };
+
+struct afe_pseudoport_cmd {
+	u16 port_id;
+	u16 timing;	/* FTRT = 0, AVTimer = 1 (start), reserved (stop) */
+} __packed;
 
 struct afe_port_cmd_device_start {
 	u16 port_id;
@@ -1025,6 +1044,8 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
 		case AFE_PORT_CMD_SET_PARAM_V2:
 		case AFE_PORT_CMD_DEVICE_STOP:
 		case AFE_PORT_CMD_DEVICE_START:
+		case AFE_PSEUDOPORT_CMD_START:
+		case AFE_PSEUDOPORT_CMD_STOP:
 		case AFE_SVC_CMD_SET_PARAM:
 			port = q6afe_find_port(afe, hdr->token);
 			if (port) {
@@ -1034,6 +1055,9 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
 			} else if (hdr->token == AFE_CLK_TOKEN) {
 				afe->result = *res;
 				wake_up(&afe->wait);
+			} else if (hdr->token == AFE_US_TOKEN) {
+				afe->us_result = *res;
+				wake_up(&afe->us_wait);
 			}
 			break;
 		default:
@@ -1046,6 +1070,10 @@ static int q6afe_callback(struct apr_device *adev, const struct apr_resp_pkt *da
 		afe->result.opcode = hdr->opcode;
 		afe->result.status = res->status;
 		wake_up(&afe->wait);
+		break;
+	case AFE_ULTRASOUND_OPCODE:
+		if (afe->us_cb)
+			afe->us_cb(data->payload, data->payload_size);
 		break;
 	default:
 		break;
@@ -1960,6 +1988,188 @@ int q6afe_vote_lpass_core_hw(struct device *dev, uint32_t hw_block_id,
 }
 EXPORT_SYMBOL(q6afe_vote_lpass_core_hw);
 
+/*
+ * Elliptic Labs ultrasound engine support.
+ *
+ * The vendor 4.19 AFE driver exposed afe_set_parameter(),
+ * afe_start_pseudo_port() and afe_stop_pseudo_port() to
+ * techpack/audio/dsp/apr_elliptic.c.  The functions below provide the
+ * same three operations on top of the mainline q6afe, using a dedicated
+ * APR token / response slot so that ultrasound traffic can never be
+ * mistaken for a concurrent clock vote.
+ */
+#define AFE_US_TIMEOUT_MS	1000
+#define AFE_US_MAX_PARAM_SIZE	4096
+
+static struct q6afe *afe_us_ctx;
+
+static int afe_us_send_pkt(struct q6afe *afe, struct apr_pkt *pkt,
+			   u32 rsp_opcode)
+{
+	int ret;
+
+	mutex_lock(&afe->lock);
+	afe->us_result.opcode = 0;
+	afe->us_result.status = 0;
+
+	ret = apr_send_pkt(afe->apr, pkt);
+	if (ret < 0) {
+		dev_err(afe->dev, "ultrasound packet not transmitted (%d)\n",
+			ret);
+		ret = -EINVAL;
+		goto out;
+	}
+
+	ret = wait_event_timeout(afe->us_wait,
+				 afe->us_result.opcode == rsp_opcode,
+				 msecs_to_jiffies(AFE_US_TIMEOUT_MS));
+	if (!ret) {
+		ret = -ETIMEDOUT;
+	} else if (afe->us_result.status > 0) {
+		dev_err(afe->dev, "ultrasound DSP returned error[%x]\n",
+			afe->us_result.status);
+		ret = -EINVAL;
+	} else {
+		ret = 0;
+	}
+
+out:
+	mutex_unlock(&afe->lock);
+	return ret;
+}
+
+/**
+ * q6afe_ultrasound_set_param() - send a SET_PARAM to the US engine
+ *
+ * @port_id: AFE port the engine is attached to (0xB039 = TX_CODEC_DMA_TX_4)
+ * @module_id: ultrasound module (TX or RX)
+ * @param_id: engine parameter (enable, set params, calibration, ...)
+ * @data: parameter payload
+ * @len: payload length in bytes
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+int q6afe_ultrasound_set_param(u16 port_id, u32 module_id, u32 param_id,
+			       const void *data, u32 len)
+{
+	struct afe_port_cmd_set_param_v2 *param;
+	struct afe_port_param_data_v2 *pdata;
+	struct q6afe *afe = afe_us_ctx;
+	struct apr_pkt *pkt;
+	void *pl;
+	int ret, pkt_size;
+
+	if (!afe)
+		return -ENODEV;
+	if (!data || !len || len > AFE_US_MAX_PARAM_SIZE)
+		return -EINVAL;
+
+	pkt_size = APR_HDR_SIZE + sizeof(*param) + sizeof(*pdata) + len;
+
+	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	param = p + APR_HDR_SIZE;
+	pdata = p + APR_HDR_SIZE + sizeof(*param);
+	pl = p + APR_HDR_SIZE + sizeof(*param) + sizeof(*pdata);
+	memcpy(pl, data, len);
+
+	pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+					   APR_HDR_LEN(APR_HDR_SIZE),
+					   APR_PKT_VER);
+	pkt->hdr.pkt_size = pkt_size;
+	pkt->hdr.src_port = 0;
+	pkt->hdr.dest_port = 0;
+	pkt->hdr.token = AFE_US_TOKEN;
+	pkt->hdr.opcode = AFE_PORT_CMD_SET_PARAM_V2;
+
+	param->port_id = port_id;
+	param->payload_size = sizeof(*pdata) + len;
+	param->payload_address_lsw = 0x00;
+	param->payload_address_msw = 0x00;
+	param->mem_map_handle = 0x00;
+	pdata->module_id = module_id;
+	pdata->param_id = param_id;
+	pdata->param_size = len;
+
+	ret = afe_us_send_pkt(afe, pkt, AFE_PORT_CMD_SET_PARAM_V2);
+	if (ret)
+		dev_err(afe->dev, "ultrasound set param 0x%x failed %d\n",
+			param_id, ret);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(q6afe_ultrasound_set_param);
+
+/**
+ * q6afe_ultrasound_pseudo_port() - start/stop an ultrasound pseudo port
+ *
+ * @port_id: pseudo port id (0x8001 = RX, 0x8002 = TX)
+ * @start: true to start, false to stop
+ *
+ * Return: 0 on success, negative errno on failure.
+ */
+int q6afe_ultrasound_pseudo_port(u16 port_id, bool start)
+{
+	struct afe_pseudoport_cmd *cmd;
+	struct q6afe *afe = afe_us_ctx;
+	u32 opcode = start ? AFE_PSEUDOPORT_CMD_START :
+			     AFE_PSEUDOPORT_CMD_STOP;
+	struct apr_pkt *pkt;
+	int ret, pkt_size;
+
+	if (!afe)
+		return -ENODEV;
+
+	pkt_size = APR_HDR_SIZE + sizeof(*cmd);
+
+	void *p __free(kfree) = kzalloc(pkt_size, GFP_KERNEL);
+	if (!p)
+		return -ENOMEM;
+
+	pkt = p;
+	cmd = p + APR_HDR_SIZE;
+
+	pkt->hdr.hdr_field = APR_HDR_FIELD(APR_MSG_TYPE_SEQ_CMD,
+					   APR_HDR_LEN(APR_HDR_SIZE),
+					   APR_PKT_VER);
+	pkt->hdr.pkt_size = pkt_size;
+	pkt->hdr.src_port = 0;
+	pkt->hdr.dest_port = 0;
+	pkt->hdr.token = AFE_US_TOKEN;
+	pkt->hdr.opcode = opcode;
+	cmd->port_id = port_id;
+	cmd->timing = start ? 1 : 0;
+
+	ret = afe_us_send_pkt(afe, pkt, opcode);
+	if (ret)
+		dev_err(afe->dev, "ultrasound pseudo port 0x%x %s failed %d\n",
+			port_id, start ? "start" : "stop", ret);
+
+	return ret;
+}
+EXPORT_SYMBOL_GPL(q6afe_ultrasound_pseudo_port);
+
+/**
+ * q6afe_register_ultrasound_cb() - install the US payload callback
+ *
+ * @cb: callback invoked with the raw AFE_ULTRASOUND_OPCODE payload,
+ *      or NULL to unregister
+ *
+ * Return: 0 on success, -ENODEV when q6afe is not probed.
+ */
+int q6afe_register_ultrasound_cb(int (*cb)(const void *payload, u32 size))
+{
+	if (!afe_us_ctx)
+		return -ENODEV;
+
+	WRITE_ONCE(afe_us_ctx->us_cb, cb);
+	return 0;
+}
+EXPORT_SYMBOL_GPL(q6afe_register_ultrasound_cb);
+
 static int q6afe_probe(struct apr_device *adev)
 {
 	struct q6afe *afe;
@@ -1973,9 +2183,12 @@ static int q6afe_probe(struct apr_device *adev)
 	afe->apr = adev;
 	mutex_init(&afe->lock);
 	init_waitqueue_head(&afe->wait);
+	init_waitqueue_head(&afe->us_wait);
 	afe->dev = dev;
 	INIT_LIST_HEAD(&afe->port_list);
 	spin_lock_init(&afe->port_list_lock);
+
+	afe_us_ctx = afe;
 
 	dev_set_drvdata(dev, afe);
 
