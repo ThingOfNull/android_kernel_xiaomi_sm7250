@@ -1,3 +1,4 @@
+/* SPDX-License-Identifier: GPL-2.0 */
 #ifndef __AW8624_CONFIG_H__
 #define __AW8624_CONFIG_H__
 
