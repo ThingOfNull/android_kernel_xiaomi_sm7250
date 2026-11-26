@@ -861,14 +861,12 @@ static const struct regval ov16a1q_4656x3496_30fps_regs[] = {
 	{0x3508, 0x0001},
 };
 
-static const struct regval ov16a1q_2328x1748_30fps_regs[] = {
-	{0x0100, 0x00},
-	{0x0305, 0x7a},
+static const struct regval ov16a1q_2304x1728_15fps_regs[] = {
 	{0x0307, 0x01},
 	{0x4837, 0x15},
 	{0x0329, 0x01},
 	{0x0344, 0x01},
-	{0x0345, 0x2c},
+	{0x0345, 0x77},
 	{0x034a, 0x07},
 	{0x3608, 0x75},
 	{0x360a, 0x69},
@@ -879,7 +877,7 @@ static const struct regval ov16a1q_2328x1748_30fps_regs[] = {
 	{0x3642, 0x98},
 	{0x3654, 0x8a},
 	{0x3656, 0x0c},
-	{0x3663, 0x00},
+	{0x3663, 0x01},
 	{0x370e, 0x05},
 	{0x3712, 0x08},
 	{0x3713, 0xc0},
@@ -888,9 +886,9 @@ static const struct regval ov16a1q_2328x1748_30fps_regs[] = {
 	{0x37d1, 0x10},
 	{0x37db, 0x04},
 	{0x3808, 0x09},
-	{0x3809, 0x18},
+	{0x3809, 0x00},
 	{0x380a, 0x06},
-	{0x380b, 0xd4},
+	{0x380b, 0xc0},
 	{0x380c, 0x03},
 	{0x380d, 0x52},
 	{0x380e, 0x0f},
@@ -959,25 +957,34 @@ static const struct regval ov16a1q_2328x1748_30fps_regs[] = {
 	{0x3508, 0x01},
 	{0x3509, 0x00},
 	{0x0100, 0x01},
-	//{0x0100, 0x01},
 	{REG_NULL, 0x00},
 };
 
+/*
+ * Only the factory 2x2-binning 2304x1728 mode is exposed. The OV16A1Q is a
+ * 4-cell (Quad CFA) sensor: its full-resolution 4656x3496 output is Quad
+ * Bayer and requires a remosaic step (the vendor HAL does this in
+ * com.qti.node.remosaic). libcamera's simple pipeline has no remosaic path
+ * and would select the largest mode for large still images, producing
+ * monochrome output with a 4-pixel grid. Until a 4-cell path exists the
+ * full-resolution mode is deliberately not registered; its register table
+ * (ov16a1q_4656x3496_30fps_regs) is kept for that future work.
+ */
 static const struct ov16a1q_mode supported_modes[] = {
 	{
 		.bus_fmt = MEDIA_BUS_FMT_SBGGR10_1X10,
-		.width = 4656,
-		.height = 3496,
+		.width = 2304,
+		.height = 1728,
 		.max_fps = {
 			.numerator = 10000,
-			.denominator = 300000,
+			.denominator = 150000,
 		},
 		.exp_def = 0x0f48,
 		.hts_def = 0x0352 * 6,
 		.vts_def = 0x0f50,
 		.bpp = 10,
-		.reg_list = ov16a1q_4656x3496_30fps_regs,
-		.link_freq_idx = 0,
+		.reg_list = ov16a1q_2304x1728_15fps_regs,
+		.link_freq_idx = 2,
 		.hdr_mode = NO_HDR,
 		.vc[PAD0] = V4L2_MBUS_CSI2_CHANNEL_0,
 	},
@@ -2037,7 +2044,7 @@ static int ov16a1q_initialize_controls(struct ov16a1q *ov16a1q)
 
 	ov16a1q->link_freq = v4l2_ctrl_new_int_menu(handler, NULL,
 			V4L2_CID_LINK_FREQ,
-			0, 0, link_freq_items);
+			ARRAY_SIZE(link_freq_items) - 1, 0, link_freq_items);
 
 	dst_pixel_rate = (u32)link_freq_items[mode->link_freq_idx] / mode->bpp * 2 * lane_num;
 
