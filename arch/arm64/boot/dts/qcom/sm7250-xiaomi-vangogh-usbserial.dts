@@ -791,8 +791,89 @@
 	status = "okay";
 };
 
+/* ---- NFC: NXP SN1xx on QUPv3 SE0 (qup00, gpio42/43), I2C addr 0x28 ---- */
+&tlmm {
+	/* SE0 I2C pins (4.19 lito-pinctrl.dtsi:1159). */
+	qup_i2c0_default: qup-i2c0-default-state {
+		pins = "gpio42", "gpio43";
+		function = "qup00";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	/* 4.19 lito-pinctrl.dtsi:1187-1262 nfc_* states. */
+	nfc_int_active: nfc-int-active-state {
+		pins = "gpio34";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_int_suspend: nfc-int-suspend-state {
+		pins = "gpio34";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_enable_active: nfc-enable-active-state {
+		pins = "gpio12", "gpio35";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_enable_suspend: nfc-enable-suspend-state {
+		pins = "gpio12", "gpio35";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
+	nfc_clk_req_active: nfc-clk-req-active-state {
+		pins = "gpio31";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-pull-up;
+	};
+
+	nfc_clk_req_suspend: nfc-clk-req-suspend-state {
+		pins = "gpio31";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+};
+
+/*
+ * SE0 (qup00) drives the NFC controller.  The DTSI's dangling
+ * &qup_i2c0_default is now defined above, so its driver's pinctrl-0 is
+ * kept.  400 kHz per the bring-up plan (NCI does not need the vendor's
+ * 1 MHz); the SN1xx I2C interface is standard-mode capable.
+ */
+&i2c0 {
+	status = "okay";
+	clock-frequency = <400000>;
+
+	nfcnxp: nfc@28 {
+		compatible = "qcom,nq-nci";
+		reg = <0x28>;
+		interrupt-parent = <&tlmm>;
+		interrupts = <34 IRQ_TYPE_LEVEL_HIGH>;
+		/* gpiod lookups append "-gpios" to these names. */
+		nfc-int-gpios = <&tlmm 34 GPIO_ACTIVE_HIGH>;
+		nfc-ven-gpios = <&tlmm 12 GPIO_ACTIVE_HIGH>;
+		nfc-firm-gpios = <&tlmm 35 GPIO_ACTIVE_HIGH>;
+		nfc-clkreq-gpios = <&tlmm 31 GPIO_ACTIVE_HIGH>;
+		pinctrl-names = "nfc_active", "nfc_suspend";
+		pinctrl-0 = <&nfc_int_active &nfc_enable_active
+				&nfc_clk_req_active>;
+		pinctrl-1 = <&nfc_int_suspend &nfc_enable_suspend
+				&nfc_clk_req_suspend>;
+	};
+};
+
 /* The shared DTSI refers to Picasso pin states even on disabled buses. */
-&i2c0 { /delete-property/ pinctrl-0; };
 &i2c1 { /delete-property/ pinctrl-0; };
 &i2c3 { /delete-property/ pinctrl-0; };
 &i2c6 { /delete-property/ pinctrl-0; };

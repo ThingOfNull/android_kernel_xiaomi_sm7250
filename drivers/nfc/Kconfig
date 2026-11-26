@@ -70,4 +70,13 @@ source "drivers/nfc/st-nci/Kconfig"
 source "drivers/nfc/nxp-nci/Kconfig"
 source "drivers/nfc/s3fwrn5/Kconfig"
 source "drivers/nfc/st95hf/Kconfig"
+
+config NFC_NQ
+	tristate "Qualcomm NQ NCI driver (/dev/nq-nci)"
+	depends on I2C
+	help
+	  Qualcomm NXP NCI character driver. It exposes a raw NCI
+	  transport at /dev/nq-nci plus the QTI power ioctls consumed by
+	  the vendor NXP NFC HAL (android.hardware.nfc-service.nxp).
+	  Say M to build it as a module (nq-nci.ko).
 endmenu
