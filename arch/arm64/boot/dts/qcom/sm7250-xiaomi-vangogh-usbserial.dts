@@ -403,6 +403,23 @@
 		bias-disable;
 	};
 
+	/* IR blaster: QUPv3 SE11 SPI (gpio108/109/112/113, TLMM qup15),
+	 * 4.19 lito-pinctrl.dtsi qupv3_se11_spi_{active,sleep}.
+	 */
+	qup_spi11_active: qup-spi11-active-state {
+		pins = "gpio108", "gpio109", "gpio112", "gpio113";
+		function = "qup15";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
+	qup_spi11_sleep: qup-spi11-sleep-state {
+		pins = "gpio108", "gpio109", "gpio112", "gpio113";
+		function = "gpio";
+		drive-strength = <6>;
+		bias-disable;
+	};
+
 	/* 4.19 cs35l41_int_speaker: gpio65, pull-up, input. */
 	cs35l41_irq: cs35l41-irq-state {
 		pins = "gpio65";
@@ -1708,6 +1725,33 @@
 
 &q6cvp {
 	status = "okay";
+};
+
+/*
+ * IR blaster: QUPv3 SE11 SPI (spi@994000), MOSI drives the IR LED through the
+ * on-board driver stage.  4.19 vangogh-sm7250.dtsi enables the same SE with an
+ * ir-spi-led child at 19.2 MHz.
+ *
+ * The GPI DMA channels are dropped on purpose: the QUP wrapper exposes a single
+ * SMMU SID (apps_smmu 35) for the SE and gpi_dma1 is left disabled, so the
+ * mainline geni SPI driver runs FIFO (PIO) transfers that fit the FIFO and
+ * SE-DMA for larger ones.  If the SE11 FIFO is fuse-disabled the driver logs
+ * "FIFO mode disabled, but couldn't get DMA, fall back to FIFO mode"; see the
+ * IR hand-off notes for the gpio-ir-tx fallback in that case.
+ */
+&spi11 {
+	pinctrl-names = "default", "sleep";
+	pinctrl-0 = <&qup_spi11_active>;
+	pinctrl-1 = <&qup_spi11_sleep>;
+	/delete-property/ dmas;
+	/delete-property/ dma-names;
+	status = "okay";
+
+	irled@0 {
+		compatible = "ir-spi-led";
+		reg = <0>;
+		spi-max-frequency = <19200000>;
+	};
 };
 
 /* Must come after the &sound node above: dtc resolves &label at parse time. */
