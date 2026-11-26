@@ -1333,7 +1333,14 @@
 		 * ACKed on the bus, so this is the datasheet default rather
 		 * than a value read back from hardware. */
 		reg = <0x36>;
-		status = "okay";
+		/*
+		 * The wide module has never ACKed on CCI0 (ADR-034/ADR-038),
+		 * so it cannot bind and would block the CAMSS async notifier
+		 * forever (no sensor<->CSIPHY links, no /dev/v4l-subdev*).
+		 * Keep the node for the wide bring-up but leave it disabled;
+		 * camss_parse_ports() also skips unavailable sensors.
+		 */
+		status = "disabled";
 
 		clocks = <&camcc CAMCC_MCLK0_CLK>;
 		clock-names = "xvclk";
