@@ -225,15 +225,24 @@
 		};
 
 		/*
-		 * Voice call front end (vendor "voicemmode1-call"): opening this
-		 * PCM starts an MVM/CVP session on the ADSP.  The RX/TX AFE
-		 * ports are picked with the q6voice-dai mixer controls, see
+		 * Voice call front ends (vendor "voicemmode1-call" and
+		 * "voicemmode2-call"): opening one of these PCMs starts an
+		 * MVM/CVP session on the ADSP.  VoiceMMode1 serves the first
+		 * subscription and VoiceMMode2 the second; the RX/TX AFE ports
+		 * are picked with the q6voice-dai mixer controls, see
 		 * VOICE-Q6VOICE-PORT.md.
 		 */
 		voicemmode1-dai-link {
 			link-name = "VoiceMMode1";
 			cpu {
 				sound-dai = <&q6voicedai VOICEMMODE1>;
+			};
+		};
+
+		voicemmode2-dai-link {
+			link-name = "VoiceMMode2";
+			cpu {
+				sound-dai = <&q6voicedai VOICEMMODE2>;
 			};
 		};
 	};
@@ -1418,12 +1427,24 @@
 };
 
 /*
- * Voice call path (MVM/CVS/CVP).  Only VOICEMMODE1 (VoLTE) is exposed for
- * now; the dai@1 node documents which voice path this DAI carries.
+ * Voice call path (MVM/CVS/CVP).  Each daiN node documents one front end:
+ * VOICEMMODE1 carries subscription 1 and VOICEMMODE2 subscription 2.
+ *
+ * The SM7250 ADSP implements CVD 2.x, so the vendor 4.19 driver
+ * (techpack/audio/dsp/q6voice.c) uses the V3 session setup for it: channel
+ * info, the committed topology and, for CVD >= 2.3, the media format.  The
+ * legacy V2 create leaves the CVP session without them, which makes VoLTE
+ * calls silent although the call is ACTIVE and the AFE ports run.
  */
 &q6voicedai {
+	qcom,cvd-v2.3;
+
 	dai@1 {
 		reg = <VOICEMMODE1>;
+	};
+
+	dai@2 {
+		reg = <VOICEMMODE2>;
 	};
 };
 
