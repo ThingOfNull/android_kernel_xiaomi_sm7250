@@ -87,11 +87,11 @@
 		vdd-io-supply = <&vreg_s4a_1p8>;
 		vdd-mic-bias-supply = <&vreg_bob>;
 
-		/* Live 4.19 FDT: qcom,cdc-micbias{1..4}-mv = <0x708> = 1800mV. */
-		qcom,micbias1-microvolt = <1800000>;
-		qcom,micbias2-microvolt = <1800000>;
-		qcom,micbias3-microvolt = <1800000>;
-		qcom,micbias4-microvolt = <1800000>;
+		/* The vangogh dtbo overrides qcom,cdc-micbias{1..4}-mv to 2750 mV. */
+		qcom,micbias1-microvolt = <2750000>;
+		qcom,micbias2-microvolt = <2750000>;
+		qcom,micbias3-microvolt = <2750000>;
+		qcom,micbias4-microvolt = <2750000>;
 
 		/* Live 4.19 FDT: qcom,msm-mbhc-hphl-swh = 1 and
 		 * qcom,msm-mbhc-gnd-swh = 1 (mainline equivalents). */
