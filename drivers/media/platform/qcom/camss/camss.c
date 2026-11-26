@@ -4947,6 +4947,26 @@ static int camss_parse_ports(struct camss *camss)
 
 	fwnode_graph_for_each_endpoint(fwnode, ep) {
 		struct camss_async_subdev *csd;
+		struct fwnode_handle *remote;
+		bool available;
+
+		/*
+		 * A remote sensor whose DT node is disabled never probes, so
+		 * its async connection can never bind and the notifier never
+		 * completes: no sensor<->CSIPHY media links are created and
+		 * /dev/v4l-subdev* nodes are not registered, leaving the whole
+		 * CAMSS instance unusable for the sensors that are present.
+		 * Skip endpoints to unavailable sensors.
+		 */
+		remote = fwnode_graph_get_remote_port_parent(ep);
+		if (!remote)
+			continue;
+		available = fwnode_device_is_available(remote);
+		fwnode_handle_put(remote);
+		if (!available) {
+			dev_info(dev, "Skipping endpoint to unavailable sensor\n");
+			continue;
+		}
 
 		csd = v4l2_async_nf_add_fwnode_remote(&camss->notifier, ep,
 						      typeof(*csd));
