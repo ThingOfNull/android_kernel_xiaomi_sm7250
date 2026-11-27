@@ -977,10 +977,12 @@ static const struct ov16a1q_mode supported_modes[] = {
 		.height = 1728,
 		.max_fps = {
 			.numerator = 10000,
-			.denominator = 150000,
+			.denominator = 300000,
 		},
 		.exp_def = 0x0f48,
-		.hts_def = 0x0352 * 6,
+		/* Binning halves the pixels per line at an unchanged line time,
+		 * so in output pixels at the halved link rate HTS is 0x352 * 3. */
+		.hts_def = 0x0352 * 3,
 		.vts_def = 0x0f50,
 		.bpp = 10,
 		.reg_list = ov16a1q_2304x1728_15fps_regs,
