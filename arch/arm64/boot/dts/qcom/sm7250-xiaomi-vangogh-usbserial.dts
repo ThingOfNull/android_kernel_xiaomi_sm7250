@@ -1766,7 +1766,7 @@
 	ov08a10: camera@36 {
 		compatible = "ovti,ov08a10";
 		reg = <0x36>;
-		status = "disabled";
+		status = "okay";
 
 		clocks = <&camcc CAMCC_MCLK1_CLK>;
 		clock-names = "xvclk";
