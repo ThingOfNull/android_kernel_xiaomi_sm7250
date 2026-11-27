@@ -1417,5 +1417,6 @@ config TOUCHSCREEN_HIMAX_HX83112B
 
 source "drivers/input/touchscreen/novatek-nt36672c/Kconfig"
 source "drivers/input/touchscreen/focaltech_touch/Kconfig"
+source "drivers/input/touchscreen/xiaomi/Kconfig"
 
 endif

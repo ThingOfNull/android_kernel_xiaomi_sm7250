@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: GPL-2.0-only
+config TOUCHSCREEN_XIAOMI_TOUCHFEATURE
+	tristate "Xiaomi Touch Feature"
+	depends on INPUT_TOUCHSCREEN
+	depends on TOUCHSCREEN_FTS
+	default y
+	help
+	  Say Y here if you enable xiaomi touch feature.  This provides the
+	  "xiaomi-touch" character device and the touch_dev sysfs attributes
+	  (palm_sensor, p_sensor, touch_vendor, ...) that the focaltech
+	  driver registers and the vendor sensor HAL reads.
+
+	  This must be built-in (y), not a module: the focaltech driver calls
+	  the exported-by-linkage helpers (get_xiaomi_touch_class(),
+	  xiaomitouch_register_modedata(), update_palm_sensor_value())
+	  directly.
+
+	  If unsure, say N.

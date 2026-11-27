@@ -1904,3 +1904,17 @@
 
 /* Must come after the &sound node above: dtc resolves &label at parse time. */
 #include "sm7250-xiaomi-vangogh-elliptic.dtsi"
+
+/*
+ * Xiaomi touch-feature core (drivers/input/touchscreen/xiaomi).  Provides the
+ * "touch" class device touch_dev whose palm_sensor attribute carries the
+ * firmware ear/palm detector state; the focaltech driver registers its
+ * callbacks here and the sensor HAL reads the attribute.
+ */
+/ {
+	xiaomi_touch {
+		compatible = "xiaomi-touch";
+		status = "okay";
+		touch,name = "xiaomi-touch";
+	};
+};
