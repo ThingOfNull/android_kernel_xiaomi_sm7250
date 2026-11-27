@@ -358,11 +358,24 @@ static int qcom_wdt_probe(struct platform_device *pdev)
 	return 0;
 }
 
+/*
+ * A watchdog that the bootloader left running is never opened by
+ * userspace, so watchdog_active() is false for it even though the
+ * watchdog core keeps pinging it (WDOG_HW_RUNNING) and cancels that
+ * pinging before system suspend.  Stop such a watchdog as well, or it
+ * fires during every suspend longer than its timeout.
+ */
+static bool qcom_wdt_needs_pm(struct qcom_wdt *wdt)
+{
+	return watchdog_active(&wdt->wdd) ||
+	       test_bit(WDOG_HW_RUNNING, &wdt->wdd.status);
+}
+
 static int __maybe_unused qcom_wdt_suspend(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
+	if (qcom_wdt_needs_pm(wdt))
 		qcom_wdt_stop(&wdt->wdd);
 
 	return 0;
@@ -372,7 +385,7 @@ static int __maybe_unused qcom_wdt_resume(struct device *dev)
 {
 	struct qcom_wdt *wdt = dev_get_drvdata(dev);
 
-	if (watchdog_active(&wdt->wdd))
+	if (qcom_wdt_needs_pm(wdt))
 		qcom_wdt_start(&wdt->wdd);
 
 	return 0;
