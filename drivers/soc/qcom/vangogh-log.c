@@ -42,7 +42,6 @@
 #define VLOG_MISC_BLOCK		4096
 #define VLOG_LOG_MAX		(1 * 1024 * 1024)
 #define VLOG_RUNS_MAX		20
-#define VLOG_LINE_MAX		1024
 
 /*
  * bdev_release() is the counterpart of bdev_file_open_by_dev() but only
@@ -53,7 +52,6 @@ void bdev_release(struct file *bdev_file);
 
 static char *vlog_buf;
 static size_t vlog_len;
-static char vlog_line[VLOG_LINE_MAX];
 static struct delayed_work vlog_dwork;
 static struct workqueue_struct *vlog_wq;
 /* Skip a periodic misc write when the snapshot is byte-identical to the last
@@ -143,16 +141,14 @@ static void vlog_capture(void)
 	if (!vlog_buf)
 		return;
 
+	/* kmsg_dump_get_buffer() fills the buffer with the newest records that
+	 * fit, which is what a crash post-mortem needs; walking lines from the
+	 * start kept only the first VLOG_LOG_MAX bytes after boot. */
 	kmsg_dump_rewind(&iter);
-	vlog_len = 0;
-	while (vlog_len < VLOG_LOG_MAX &&
-	       kmsg_dump_get_line(&iter, true, vlog_line, sizeof(vlog_line),
-				  &len)) {
-		size_t n = min(len, VLOG_LOG_MAX - vlog_len);
-
-		memcpy(vlog_buf + vlog_len, vlog_line, n);
-		vlog_len += n;
-	}
+	len = 0;
+	if (!kmsg_dump_get_buffer(&iter, true, vlog_buf, VLOG_LOG_MAX, &len))
+		len = 0;
+	vlog_len = len;
 }
 
 static void vlog_write_misc(bool force)
