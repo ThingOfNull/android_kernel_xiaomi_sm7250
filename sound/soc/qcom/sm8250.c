@@ -64,9 +64,22 @@ static int sm8250_be_hw_params_fixup(struct snd_soc_pcm_runtime *rtd,
 	struct snd_interval *channels = hw_param_interval(params,
 					SNDRV_PCM_HW_PARAM_CHANNELS);
 	struct snd_mask *fmt = hw_param_mask(params, SNDRV_PCM_HW_PARAM_FORMAT);
+	struct snd_soc_dai *cpu_dai = snd_soc_rtd_to_cpu(rtd, 0);
 
-	rate->min = rate->max = 48000;
-	channels->min = channels->max = 2;
+	/* The Elliptic ultrasound engine owns TX_CODEC_DMA_TX_4 and
+	 * RX_CODEC_DMA_RX_1 and runs both at 96 kHz mono.  All other
+	 * backends keep the fixed 48 kHz stereo format. */
+	switch (cpu_dai->id) {
+	case TX_CODEC_DMA_TX_4:
+	case RX_CODEC_DMA_RX_1:
+		rate->min = rate->max = 96000;
+		channels->min = channels->max = 1;
+		break;
+	default:
+		rate->min = rate->max = 48000;
+		channels->min = channels->max = 2;
+		break;
+	}
 	snd_mask_set_format(fmt, SNDRV_PCM_FORMAT_S16_LE);
 
 	return 0;
