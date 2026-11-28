@@ -494,7 +494,10 @@ static int ov08a10_read_reg(struct ov08a10 *ov08a10, u16 reg, u16 len, u32 *val)
 	msgs[1].addr = client->addr;
 	msgs[1].flags = I2C_M_RD;
 	msgs[1].len = len;
-	msgs[1].buf = data_buf;
+	/* Right-align the bytes in data_buf so the be32 read below yields the
+	 * value for any len (same idiom as ov8856/ov13858): a 3-byte read of
+	 * the chip id must be 0x560841, not 0x56084100. */
+	msgs[1].buf = &data_buf[4 - len];
 
 	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
 	if (ret != ARRAY_SIZE(msgs))
