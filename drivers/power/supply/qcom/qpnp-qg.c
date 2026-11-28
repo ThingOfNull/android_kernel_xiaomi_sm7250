@@ -1881,7 +1881,7 @@ static int qg_get_prop_soc_decimal_rate(struct qpnp_qg *chip, int *val)
 
 	if (chip->dt.dec_rate_len <= 0) {
 		*val = 10;
-		pr_err("Failed to get soc decimal rate, default val:%d\n", *val);
+		pr_debug("Failed to get soc decimal rate, default val:%d\n", *val);
 		return soc;
 	}
 

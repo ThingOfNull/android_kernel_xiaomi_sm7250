@@ -2733,6 +2733,11 @@ static void ath10k_wmi_event_chan_info_unpaired(struct ath10k *ar,
 		return;
 	}
 
+	if (!params->freq) {
+		ath10k_dbg(ar, ATH10K_DBG_WMI, "chan info: ignoring zero frequency event\n");
+		return;
+	}
+
 	idx = freq_to_idx(ar, params->freq);
 	if (idx >= ARRAY_SIZE(ar->survey)) {
 		ath10k_warn(ar, "chan info: invalid frequency %d (idx %d out of bounds)\n",
@@ -2763,6 +2768,11 @@ static void ath10k_wmi_event_chan_info_paired(struct ath10k *ar,
 {
 	struct survey_info *survey;
 	int idx;
+
+	if (!params->freq) {
+		ath10k_dbg(ar, ATH10K_DBG_WMI, "chan info: ignoring zero frequency event\n");
+		return;
+	}
 
 	idx = freq_to_idx(ar, params->freq);
 	if (idx >= ARRAY_SIZE(ar->survey)) {

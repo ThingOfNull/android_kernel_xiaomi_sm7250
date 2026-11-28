@@ -625,7 +625,7 @@ static int handle_step_chg_config(struct step_chg_info *chip)
 			POWER_SUPPLY_PROP_USB_IS_REMOVING, &pval);
 		if (rc < 0)
 		{
-			pr_err("%s:failed to read usb_is_removing", __func__);
+			pr_debug("%s:failed to read usb_is_removing\n", __func__);
 			return 0;
 		}
 		pr_info("%s:usb_is_removing=%d\n", __func__,pval.intval);
@@ -834,7 +834,7 @@ static int handle_jeita(struct step_chg_info *chip)
 			POWER_SUPPLY_PROP_USB_IS_REMOVING, &pval);
 		if (rc < 0)
 		{
-			pr_err("%s:failed to read usb_is_removing", __func__);
+			pr_debug("%s:failed to read usb_is_removing\n", __func__);
 			return 0;
 		}
 		pr_debug("%s:usb_is_removing=%d\n", __func__,pval.intval);
