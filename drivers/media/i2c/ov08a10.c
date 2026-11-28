@@ -28,6 +28,8 @@
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
 
+#include "cam-diag.h"
+
 #define OV08A10_REG_VALUE_08BIT		1
 #define OV08A10_REG_VALUE_16BIT		2
 #define OV08A10_REG_VALUE_24BIT		3
@@ -538,6 +540,51 @@ static int ov08a10_write_reg_list(struct ov08a10 *ov08a10,
 	}
 
 	return 0;
+}
+
+/*
+ * Read-only power-tree dump taken when the chip-id read fails, before the
+ * driver powers the rails off.  Nothing here writes a register, GPIO or
+ * regulator.  Alternate addresses: the vendor 4.19 DTS puts rear-tele on
+ * cci1 with 0x36; 0x3c and 0x20 are the other 7-bit addresses this board
+ * family has used for the tele/wide dies (REAR-NACK-COMMON-CAUSE.md P3).
+ * The bound address is skipped by cam_diag_alt_addrs().
+ */
+static void ov08a10_diag(struct ov08a10 *ov08a10)
+{
+	static const u16 alt_addrs[] = { 0x36, 0x3c, 0x20 };
+	struct i2c_client *client = v4l2_get_subdevdata(&ov08a10->sd);
+	struct device *dev = &client->dev;
+	unsigned int i;
+
+	dev_info(dev, "DIAG ov08a10: chip id read failed, dumping power state\n");
+
+	for (i = 0; i < OV08A10_NUM_SUPPLIES; i++)
+		dev_info(dev, "DIAG ov08a10 rail %s: enabled=%d uV=%d\n",
+			 ov08a10->supplies[i].supply,
+			 regulator_is_enabled(ov08a10->supplies[i].consumer),
+			 regulator_get_voltage(ov08a10->supplies[i].consumer));
+	if (ov08a10->vdd3)
+		dev_info(dev, "DIAG ov08a10 rail vdd3: enabled=%d uV=%d\n",
+			 regulator_is_enabled(ov08a10->vdd3),
+			 regulator_get_voltage(ov08a10->vdd3));
+
+	if (!IS_ERR_OR_NULL(ov08a10->reset_gpio))
+		dev_info(dev, "DIAG ov08a10 reset gpio21: dir=%d (0=out) value=%d\n",
+			 gpiod_get_direction(ov08a10->reset_gpio),
+			 gpiod_get_value_cansleep(ov08a10->reset_gpio));
+	if (!IS_ERR_OR_NULL(ov08a10->imgclk))
+		dev_info(dev, "DIAG ov08a10 mclk gpio14: rate=%lu Hz (enable count: clk_summary)\n",
+			 clk_get_rate(ov08a10->imgclk));
+
+	cam_diag_tlmm(dev, "ov08a10 tele-vio-en", 125, CAM_DIAG_WEST);
+	cam_diag_tlmm(dev, "ov08a10 mclk", 14, CAM_DIAG_EAST);
+	cam_diag_tlmm(dev, "ov08a10 reset", 21, CAM_DIAG_EAST);
+
+	cam_diag_alt_addrs(dev, client, "ov08a10", alt_addrs,
+			   ARRAY_SIZE(alt_addrs), OV08A10_REG_CHIP_ID,
+			   OV08A10_REG_VALUE_24BIT, OV08A10_REG_VALUE_24BIT);
+	cam_diag_pm8008(dev, "ov08a10");
 }
 
 static int ov08a10_identify_module(struct ov08a10 *ov08a10)
@@ -1147,6 +1194,7 @@ static int ov08a10_probe(struct i2c_client *client)
 	ret = ov08a10_identify_module(ov08a10);
 	if (ret) {
 		dev_err(&client->dev, "failed to find sensor: %d\n", ret);
+		ov08a10_diag(ov08a10);
 		goto err_power_off;
 	}
 

@@ -38,6 +38,8 @@
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
 
+#include "cam-diag.h"
+
 #define OV48B2Q_REG_VALUE_08BIT		1
 #define OV48B2Q_REG_VALUE_16BIT		2
 #define OV48B2Q_REG_VALUE_24BIT		3
@@ -60,6 +62,15 @@
 
 #define OV48B2Q_REG_CHIP_ID		0x300a
 #define OV48B2Q_CHIP_ID			0x564842
+
+/* The vendor sensor module data (com.qti.sensormodule.vangogh_*_wide_ov48b2q*_i.bin,
+ * sensorDriverData: sensorIdRegAddr = 0x300b, sensorId = 0x4842) identifies the
+ * part with a 16-bit big-endian read at 0x300b.  The three-byte read at 0x300a
+ * used above returns the same two bytes with the family prefix.  Accept either
+ * form: a variant that only answers the vendor access must not fail the probe.
+ */
+#define OV48B2Q_REG_CHIP_ID_VENDOR	0x300b
+#define OV48B2Q_CHIP_ID_VENDOR		0x4842
 
 /* Diagnostic hold after a failed chip-id probe, so the rails and MCLK stay
  * up long enough for an external CCI bus census (i2cdetect/i2ctransfer).
@@ -1211,7 +1222,7 @@ static int ov48b2q_power_off(struct device *dev)
 #define OV48B2Q_TLMM_PHYS	0x0f000000
 #define OV48B2Q_TLMM_SPAN	0x01000000
 #define OV48B2Q_TLMM_EAST	0x900000
-#define OV48B2Q_TLMM_IO_OFF(pin)	(OV48B2Q_TLMM_EAST + 0x4 + 0x1000 * (pin))
+#define OV48B2Q_TLMM_WEST	0x500000
 #define OV48B2Q_TLMM_SAMPLES	100000
 
 static void ov48b2q_diag_rails(struct device *dev, struct ov48b2q *ov48b2q)
@@ -1249,7 +1260,16 @@ static void ov48b2q_diag_rails(struct device *dev, struct ov48b2q *ov48b2q)
 
 static void ov48b2q_diag_pins(struct device *dev)
 {
-	static const unsigned int pins[] = { 11, 13, 29 };
+	static const struct {
+		unsigned int pin;
+		unsigned int tile;
+		const char *what;
+	} pins[] = {
+		{ 11, OV48B2Q_TLMM_EAST, "wide DVDD LDO enable" },
+		{ 13, OV48B2Q_TLMM_EAST, "MCLK0 out (19.2 MHz)" },
+		{ 29, OV48B2Q_TLMM_EAST, "wide reset" },
+		{ 56, OV48B2Q_TLMM_WEST, "wide AVDD LDO enable" },
+	};
 	void __iomem *tlmm;
 	unsigned int p;
 	int i;
@@ -1261,7 +1281,7 @@ static void ov48b2q_diag_pins(struct device *dev)
 	}
 
 	for (p = 0; p < ARRAY_SIZE(pins); p++) {
-		unsigned int off = OV48B2Q_TLMM_IO_OFF(pins[p]);
+		unsigned int off = pins[p].tile + 0x4 + 0x1000 * pins[p].pin;
 		void __iomem *reg = tlmm + off;
 		u32 ones = 0, v = 0;
 
@@ -1271,9 +1291,8 @@ static void ov48b2q_diag_pins(struct device *dev)
 		}
 		dev_info(dev,
 			 "DIAG tlmm gpio%u (%s) io@0x%05x ones=%u/%u last=0x%08x\n",
-			 pins[p], pins[p] == 11 ? "wide DVDD LDO enable" :
-			 pins[p] == 13 ? "MCLK0 out (19.2 MHz)" :
-			 "wide reset", off, ones, OV48B2Q_TLMM_SAMPLES, v);
+			 pins[p].pin, pins[p].what, off, ones,
+			 OV48B2Q_TLMM_SAMPLES, v);
 	}
 
 	iounmap(tlmm);
@@ -1284,6 +1303,66 @@ static void ov48b2q_diag(struct device *dev, struct ov48b2q *ov48b2q)
 	dev_info(dev, "DIAG: sensor did not answer, dumping power state\n");
 	ov48b2q_diag_rails(dev, ov48b2q);
 	ov48b2q_diag_pins(dev);
+	cam_diag_pm8008(dev, "ov48b2q");
+}
+
+/*
+ * Read-only bus census, run only after the chip-id probe failed.
+ *
+ * The wide module's EEPROM (7-bit 0x51) answering while the sensor at 0x36
+ * does not is the difference between "CCI/power path dead" and "this chip
+ * does not answer": the EEPROM shares the module flex and its VIO rail.
+ * Only reads are issued; no sensor register is written and no rail voltage
+ * is changed.  Candidate addresses cover the OV48B MTK i2c_addr_table
+ * {0x6d, 0x20, 0xff} (0x6d>>1 = 0x36, 0x20>>1 = 0x10) and the 8-bit form
+ * unshifted in case the vendor blob uses it directly.
+ */
+static int ov48b2q_read_at(struct i2c_client *client, u8 addr, u16 reg,
+			   u16 len, u32 *val)
+{
+	struct i2c_msg msgs[2];
+	u8 addr_buf[2];
+	u8 data_buf[4] = {0};
+	int ret;
+
+	put_unaligned_be16(reg, addr_buf);
+	msgs[0].addr = addr;
+	msgs[0].flags = 0;
+	msgs[0].len = sizeof(addr_buf);
+	msgs[0].buf = addr_buf;
+	msgs[1].addr = addr;
+	msgs[1].flags = I2C_M_RD;
+	msgs[1].len = len;
+	msgs[1].buf = &data_buf[4 - len];
+
+	ret = i2c_transfer(client->adapter, msgs, ARRAY_SIZE(msgs));
+	if (ret != ARRAY_SIZE(msgs))
+		return -EIO;
+
+	*val = get_unaligned_be32(data_buf);
+
+	return 0;
+}
+
+static void ov48b2q_bus_census(struct i2c_client *client)
+{
+	static const u8 addrs[] = { 0x10, 0x20, 0x2c, 0x30, 0x36, 0x37,
+				    0x38, 0x40, 0x50 };
+	u32 val;
+	int i, ret;
+
+	/* EEPROM first: an ACK here proves the CCI master, the bus wiring
+	 * and the module's VIO rail are alive in this very boot. */
+	ret = ov48b2q_read_at(client, 0x51, 0x0000, 2, &val);
+	dev_info(&client->dev, "DIAG scan 0x51 (wide EEPROM): %s val=0x%04x\n",
+		 ret ? "NACK" : "ACK", ret ? 0 : val);
+
+	for (i = 0; i < ARRAY_SIZE(addrs); i++) {
+		ret = ov48b2q_read_at(client, addrs[i], OV48B2Q_REG_CHIP_ID,
+				      OV48B2Q_REG_VALUE_16BIT, &val);
+		dev_info(&client->dev, "DIAG scan 0x%02x chip-id: %s 0x%04x\n",
+			 addrs[i], ret ? "NACK" : "ACK", ret ? 0 : val);
+	}
 }
 
 static int ov48b2q_power_on(struct device *dev)
@@ -1292,9 +1371,11 @@ static int ov48b2q_power_on(struct device *dev)
 	struct ov48b2q *ov48b2q = to_ov48b2q(sd);
 	int ret;
 
-	/* Vendor 4.19 order (regulator-names = cam_vio, cam_vana, cam_vdig,
-	 * cam_v_custom1, cam_clk): I/O first, then analog, then core, MCLK
-	 * last, reset released once power is stable. */
+	/* Vendor module data powerSetting order (value pool + 0xe38):
+	 * VIO, CUSTOM1 (1 ms), VANA, VDIG, MCLK, RESET (5 ms).  CUSTOM1 is
+	 * the shared 3.1 V L9C rail, so enabling it before VANA is harmless;
+	 * keep the vendor order so the module sees what it was characterised
+	 * with.  Reset is released once power and clock are stable. */
 	if (ov48b2q->dovdd) {
 		ret = regulator_enable(ov48b2q->dovdd);
 		if (ret < 0) {
@@ -1302,11 +1383,19 @@ static int ov48b2q_power_on(struct device *dev)
 			return ret;
 		}
 	}
+	if (ov48b2q->vdd2) {
+		ret = regulator_enable(ov48b2q->vdd2);
+		if (ret < 0) {
+			dev_err(dev, "failed to enable vdd2: %d", ret);
+			goto err_dovdd;
+		}
+	}
+	usleep_range(1000, 1100);
 	if (ov48b2q->avdd) {
 		ret = regulator_enable(ov48b2q->avdd);
 		if (ret < 0) {
 			dev_err(dev, "failed to enable avdd: %d", ret);
-			goto err_dovdd;
+			goto err_vdd2;
 		}
 	}
 	if (ov48b2q->dvdd) {
@@ -1316,21 +1405,13 @@ static int ov48b2q_power_on(struct device *dev)
 			goto err_avdd;
 		}
 	}
-	/* 4.19 cam_v_custom1 = L9C 3.1 V, after cam_vdig. */
-	if (ov48b2q->vdd2) {
-		ret = regulator_enable(ov48b2q->vdd2);
-		if (ret < 0) {
-			dev_err(dev, "failed to enable vdd2: %d", ret);
-			goto err_dvdd;
-		}
-	}
 	usleep_range(1000, 1100);
 
 	if (ov48b2q->imgclk) {
 		ret = clk_prepare_enable(ov48b2q->imgclk);
 		if (ret < 0) {
 			dev_err(dev, "failed to enable imgclk: %d", ret);
-			goto err_vdd2;
+			goto err_dvdd;
 		}
 	}
 	usleep_range(1000, 1100);
@@ -1347,15 +1428,15 @@ static int ov48b2q_power_on(struct device *dev)
 
 	return 0;
 
-err_vdd2:
-	if (ov48b2q->vdd2)
-		regulator_disable(ov48b2q->vdd2);
 err_dvdd:
 	if (ov48b2q->dvdd)
 		regulator_disable(ov48b2q->dvdd);
 err_avdd:
 	if (ov48b2q->avdd)
 		regulator_disable(ov48b2q->avdd);
+err_vdd2:
+	if (ov48b2q->vdd2)
+		regulator_disable(ov48b2q->vdd2);
 err_dovdd:
 	if (ov48b2q->dovdd)
 		regulator_disable(ov48b2q->dovdd);
@@ -1627,25 +1708,35 @@ static const struct v4l2_subdev_internal_ops ov48b2q_internal_ops = {
 static int ov48b2q_identify_module(struct ov48b2q *ov48b2q)
 {
 	struct i2c_client *client = v4l2_get_subdevdata(&ov48b2q->sd);
-	int ret;
-	u32 val;
+	u32 val = 0, vendor_val = 0;
+	int ret, vendor_ret;
 
 	if (ov48b2q->identified)
 		return 0;
 
 	ret = ov48b2q_read_reg(ov48b2q, OV48B2Q_REG_CHIP_ID,
 			       OV48B2Q_REG_VALUE_24BIT, &val);
-	if (ret) {
-		dev_err(&client->dev, "failed to read chip id: %d", ret);
+	/* Read the vendor form as well: it decides the probe when the
+	 * three-byte access fails or returns something else, and having both
+	 * numbers in the log is what an offline comparison with the module
+	 * data needs.
+	 */
+	vendor_ret = ov48b2q_read_reg(ov48b2q, OV48B2Q_REG_CHIP_ID_VENDOR,
+				      OV48B2Q_REG_VALUE_16BIT, &vendor_val);
+
+	if (ret && vendor_ret) {
+		dev_err(&client->dev, "failed to read chip id: %d/%d",
+			ret, vendor_ret);
 		return ret;
 	}
 
-	dev_info(&client->dev, "chip id=0x%06x (expected 0x%06x)\n",
-		 val, OV48B2Q_CHIP_ID);
+	dev_info(&client->dev,
+		 "chip id=0x%06x (expected 0x%06x), vendor id 0x%04x (expected 0x%04x)\n",
+		 val, OV48B2Q_CHIP_ID, vendor_val, OV48B2Q_CHIP_ID_VENDOR);
 
-	if (val != OV48B2Q_CHIP_ID) {
-		dev_err(&client->dev, "chip id mismatch: %x!=%x",
-			OV48B2Q_CHIP_ID, val);
+	if (val != OV48B2Q_CHIP_ID && vendor_val != OV48B2Q_CHIP_ID_VENDOR) {
+		dev_err(&client->dev, "chip id mismatch: %06x/%04x",
+			val, vendor_val);
 		return -ENXIO;
 	}
 
@@ -1823,7 +1914,29 @@ static int ov48b2q_probe(struct i2c_client *client)
 	}
 	ret = ov48b2q_identify_module(ov48b2q);
 	if (ret) {
+		int retry;
+
 		dev_err(&client->dev, "failed to find sensor: %d", ret);
+		/* The vendor power-up sequence only delays 5 ms between
+		 * reset release and the first register access.  Retry once
+		 * after a long settle before declaring the chip absent. */
+		msleep(250);
+		retry = ov48b2q_identify_module(ov48b2q);
+		dev_info(&client->dev, "DIAG chip-id after +250 ms settle: %d\n",
+			 retry);
+		if (retry) {
+			/* Clean power cycle: exercises the module's own
+			 * power-on reset with the same (unmodified) rails. */
+			ov48b2q_power_off(&client->dev);
+			msleep(50);
+			ov48b2q_power_on(&client->dev);
+			msleep(20);
+			retry = ov48b2q_identify_module(ov48b2q);
+			dev_info(&client->dev,
+				 "DIAG chip-id after power cycle: %d\n", retry);
+		}
+		if (retry)
+			ov48b2q_bus_census(client);
 		/* First-light evidence for the "wide camera still NACKs"
 		 * investigation: rail state plus the actual pad level of the
 		 * gpio11 DVDD switch enable and the gpio29 reset line.

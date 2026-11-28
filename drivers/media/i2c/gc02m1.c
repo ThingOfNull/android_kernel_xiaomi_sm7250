@@ -33,6 +33,8 @@
 #include <media/v4l2-device.h>
 #include <media/v4l2-fwnode.h>
 
+#include "cam-diag.h"
+
 #define GC02M1_MIPI_LINK_FREQ		328000000
 #define GC02M1_PIXEL_RATE		(GC02M1_MIPI_LINK_FREQ * 2LL * 1LL / 10)
 #define GC02M1_XVCLK_FREQ		19200000
@@ -430,6 +432,46 @@ static int gc02m1_write_array(struct i2c_client *client,
 	for (i = 0; ret == 0 && regs[i].addr != REG_NULL; i++)
 		ret = gc02m1_write_reg(client, regs[i].addr, regs[i].val);
 	return ret;
+}
+
+/*
+ * Read-only power-tree dump taken when the chip-id read fails, before the
+ * rails are powered off.  Nothing here writes a register, GPIO or regulator.
+ * Alternate addresses: 0x37 is the bound macro address from the vendor 4.19
+ * DTS; 0x3c and 0x21 are the alternative SID strap addresses of GC02M1;
+ * 0x36 is included because it is the other rear address on cci0 and shows
+ * whether a wrong die answers (REAR-NACK-COMMON-CAUSE.md P3).
+ */
+static void gc02m1_diag(struct gc02m1 *gc02m1)
+{
+	static const u16 alt_addrs[] = { 0x37, 0x3c, 0x21, 0x36 };
+	struct device *dev = &gc02m1->client->dev;
+	unsigned int i;
+
+	dev_info(dev, "DIAG gc02m1: chip id read failed, dumping power state\n");
+
+	for (i = 0; i < GC02M1_NUM_SUPPLIES; i++)
+		dev_info(dev, "DIAG gc02m1 rail %s: enabled=%d uV=%d\n",
+			 gc02m1->supplies[i].supply,
+			 regulator_is_enabled(gc02m1->supplies[i].consumer),
+			 regulator_get_voltage(gc02m1->supplies[i].consumer));
+
+	if (!IS_ERR_OR_NULL(gc02m1->reset_gpio))
+		dev_info(dev, "DIAG gc02m1 reset gpio23: dir=%d (0=out) value=%d\n",
+			 gpiod_get_direction(gc02m1->reset_gpio),
+			 gpiod_get_value_cansleep(gc02m1->reset_gpio));
+	if (!IS_ERR_OR_NULL(gc02m1->xvclk))
+		dev_info(dev, "DIAG gc02m1 mclk gpio25: rate=%lu Hz (enable count: clk_summary)\n",
+			 clk_get_rate(gc02m1->xvclk));
+
+	cam_diag_tlmm(dev, "gc02m1 micro-vio-en", 122, CAM_DIAG_WEST);
+	cam_diag_tlmm(dev, "gc02m1 mclk", 25, CAM_DIAG_EAST);
+	cam_diag_tlmm(dev, "gc02m1 reset", 23, CAM_DIAG_EAST);
+
+	/* Both id bytes in one read: pid at 0xf0, ver at 0xf1. */
+	cam_diag_alt_addrs(dev, gc02m1->client, "gc02m1", alt_addrs,
+			   ARRAY_SIZE(alt_addrs), GC02M1_REG_CHIP_ID_H, 1, 2);
+	cam_diag_pm8008(dev, "gc02m1");
 }
 
 static int gc02m1_check_sensor_id(struct gc02m1 *gc02m1,
@@ -978,8 +1020,10 @@ static int gc02m1_probe(struct i2c_client *client)
 		goto err_free_handler;
 
 	ret = gc02m1_check_sensor_id(gc02m1, client);
-	if (ret)
+	if (ret) {
+		gc02m1_diag(gc02m1);
 		goto err_power_off;
+	}
 
 	gc02m1->subdev.internal_ops = &gc02m1_internal_ops;
 	gc02m1->subdev.flags |= V4L2_SUBDEV_FL_HAS_DEVNODE;

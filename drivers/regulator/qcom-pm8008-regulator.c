@@ -209,6 +209,53 @@ static const struct regulator_ops pm8008_regulator_ops = {
 	.get_mode		= pm8008_regulator_get_mode,
 };
 
+/*
+ * Read-only PM8008 LDO dump for the camera NACK triage (rear-diag image).
+ * The sensor drivers call it just before powering off, after their chip-id
+ * read failed.  It only reads the secondary (LDO) and primary (MISC) regmaps
+ * and never changes state.  Register offsets and bit meanings are the ones
+ * this driver itself uses above: LDO_ENABLE_REG bit 7,
+ * LDO_MODE_CTL1_REG [2:0], LDO_VSET_LB_REG (little-endian mV),
+ * LDO_STATUS1_REG, and MISC_CHIP_ENABLE_REG on the primary regmap.  Every
+ * LDO is dumped, so the known-good ones (e.g. ldo5 feeding the working
+ * front sensor) are a built-in control.
+ */
+static struct regulator_dev *pm8008_dbg_rdevs[ARRAY_SIZE(pm8008_reg_data)];
+
+void pm8008_regulator_dump(struct device *dev, const char *tag);
+void pm8008_regulator_dump(struct device *dev, const char *tag)
+{
+	unsigned int i;
+
+	for (i = 0; i < ARRAY_SIZE(pm8008_dbg_rdevs); i++) {
+		struct regulator_dev *rdev = pm8008_dbg_rdevs[i];
+		struct pm8008_regulator *preg;
+		__le16 vset = 0;
+		unsigned int en = 0, mode = 0, sts = 0, chip = 0;
+		int e1, e2, e3, e4;
+
+		if (!rdev)
+			continue;
+
+		preg = rdev_get_drvdata(rdev);
+		e1 = regmap_read(preg->regmap, preg->base + LDO_ENABLE_REG, &en);
+		e2 = regmap_read(preg->regmap, preg->base + LDO_MODE_CTL1_REG, &mode);
+		e3 = regmap_read(preg->regmap, preg->base + LDO_STATUS1_REG, &sts);
+		e4 = regmap_bulk_read(preg->regmap, preg->base + LDO_VSET_LB_REG,
+				      &vset, sizeof(vset));
+		if (preg->primary)
+			regmap_read(preg->primary, MISC_CHIP_ENABLE_REG, &chip);
+
+		dev_info(dev, "DIAG %s %s@0x%04x: en=%d mode=%d vset=%umV status1=0x%02x chip_en=0x%02x (err %d/%d/%d/%d)\n",
+			 tag, rdev_get_name(rdev), preg->base,
+			 !!(en & ENABLE_BIT),
+			 (unsigned int)(mode & MODE_PRIMARY_MASK),
+			 (unsigned int)le16_to_cpu(vset), sts, chip,
+			 e1, e2, e3, e4);
+	}
+}
+EXPORT_SYMBOL_GPL(pm8008_regulator_dump);
+
 static int pm8008_regulator_probe(struct platform_device *pdev)
 {
 	const struct pm8008_regulator_data *data;
@@ -277,6 +324,8 @@ static int pm8008_regulator_probe(struct platform_device *pdev)
 					desc->name, ret);
 			return ret;
 		}
+
+		pm8008_dbg_rdevs[i] = rdev;
 	}
 
 	return 0;
