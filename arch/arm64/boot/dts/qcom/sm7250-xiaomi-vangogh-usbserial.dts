@@ -1760,13 +1760,15 @@
 	 * slaveAddr, so 0x36 is the OV08A10 datasheet default and is
 	 * unverified.  CSIPHY0 is free (only CSIPHY1/2/3 are in use), so this
 	 * node can be enabled on its own without touching the other cameras.
-	 * Keep disabled by default: ADR-053 (a node that is "okay" but never
-	 * ACKs wedges the CAMSS async notifier).
+	 * Enabled on the cam-telemacro bring-up branch only.  ADR-053 still
+	 * applies: an "okay" node that never ACKs wedges the CAMSS async
+	 * notifier and takes every camera down, so a NACK here requires
+	 * rolling back to the baseline image.
 	 */
 	ov08a10: camera@36 {
 		compatible = "ovti,ov08a10";
 		reg = <0x36>;
-		status = "disabled";
+		status = "okay";
 
 		clocks = <&camcc CAMCC_MCLK1_CLK>;
 		clock-names = "xvclk";
@@ -1780,8 +1782,13 @@
 		dovdd-supply = <&camera_tele_vio_1p8>;
 		avdd-supply = <&vreg_l4p_2p8>;
 		dvdd-supply = <&vreg_l1p_1p2>;
-		vdd2-supply = <&vreg_l9c_2p7>;
-		vdd3-supply = <&vreg_l10a_3p0>;
+		/* vdd2 = cam_v_custom1 = L6P 1.8 V (shared I/O / SCCB
+		 * pull-up rail; the vendor 4.19 spec powers it for
+		 * cam-sensor@5).  vdd3 = cam_v_custom2 = L9C 3.1 V.  L10A
+		 * (cam_vaf) is the AF/OIS rail and does not belong here.
+		 */
+		vdd2-supply = <&vreg_l6p_1p8>;
+		vdd3-supply = <&vreg_l9c_2p7>;
 
 		pinctrl-names = "default";
 		pinctrl-0 = <&cam_mclk1_default>;
