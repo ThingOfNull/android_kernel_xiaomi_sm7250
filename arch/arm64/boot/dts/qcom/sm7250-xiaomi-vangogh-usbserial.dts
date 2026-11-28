@@ -1528,11 +1528,17 @@
 		};
 
 		port@2 {
+			/* CSIPHY2 is shared by the 8 MP ultrawide and the 2 MP
+			 * macro in the vendor 4.19 DT (cam-sensor@1 and @3,
+			 * both csiphy-sd-index 2); they are mutually exclusive
+			 * sensor modes.  This branch routes the port to the
+			 * macro, so the ultrawide node is disabled below.
+			 */
 			camss_csiphy2_ep: endpoint {
 				clock-lanes = <7>;
-				data-lanes = <0 1>;
+				data-lanes = <0>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
-				remote-endpoint = <&ov8856_ep>;
+				remote-endpoint = <&gc02m1_ep>;
 			};
 		};
 
@@ -1611,12 +1617,12 @@
 	 * cam_vio = camera_micro_vio_1p8 (gpio122 LDO), cam_vana = L3P 2.8 V,
 	 * cam_vdig = L6P 1.8 V, cam_v_custom1 = L9C 3.1 V.
 	 *
-	 * CSIPHY2 is currently taken by the ov8856 ultrawide; there is no
-	 * remote-endpoint here on purpose.  To use this sensor: set ov8856
-	 * status="disabled", move csiphy2's remote-endpoint to gc02m1_ep
-	 * (port@2 data-lanes <0>) and set this node "okay" -- see
-	 * rearcam-HANDOFF.md.  ADR-053: any node that is "okay" but does not
-	 * ACK blocks the CAMSS async notifier, so keep it disabled.
+	 * CSIPHY2 is shared with the ov8856 ultrawide, so this branch
+	 * disables that node and routes port@2 here (one lane, data-lanes
+	 * <0> on the CSIPHY side).  Enabled on the cam-telemacro branch
+	 * only.  ADR-053 applies: an "okay" node that never ACKs wedges the
+	 * CAMSS async notifier and takes every camera down, so roll back
+	 * to the baseline image on a NACK.
 	 */
 	gc02m1: camera@37 {
 		compatible = "galaxycore,gc02m1";
@@ -1624,7 +1630,7 @@
 		 * was recoverable from the vendor module bin.  Unverified.
 		 */
 		reg = <0x37>;
-		status = "disabled";
+		status = "okay";
 
 		clocks = <&camcc CAMCC_MCLK4_CLK>;
 		clock-names = "xvclk";
@@ -1644,6 +1650,7 @@
 			gc02m1_ep: endpoint {
 				link-frequencies = /bits/ 64 <328000000>;
 				data-lanes = <1>;
+				remote-endpoint = <&camss_csiphy2_ep>;
 			};
 		};
 	};
@@ -1719,10 +1726,14 @@
 	ov8856: camera@10 {
 		compatible = "ovti,ov8856";
 		reg = <0x10>;
-		/* Enabled for the ov8856 bring-up boot; the cam-census node
-		 * that competed for gpio30 is disabled there (a GPIO with two
-		 * DT users is marked SHARED and cannot be requested). */
-		status = "okay";
+		/* Disabled on the cam-telemacro branch: CSIPHY2 now carries
+		 * the macro sensor (vendor 4.19 makes @1 and @3 mutually
+		 * exclusive on csiphy 2).  Restore to "okay" together with
+		 * the port@2 remote-endpoint to bring the ultrawide back.
+		 * The cam-census node that competed for gpio30 stays
+		 * disabled too (a GPIO with two DT users is marked SHARED
+		 * and cannot be requested). */
+		status = "disabled";
 
 		clocks = <&camcc CAMCC_MCLK3_CLK>;
 		clock-names = "xvclk";
