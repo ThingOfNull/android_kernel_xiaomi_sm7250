@@ -446,17 +446,35 @@ static int cci_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
 		goto err;
 
 	for (i = 0; i < num; i++) {
+		int attempt;
+
 		dev_dbg(cci->dev, "DIAG xfer m%d addr=%#x len=%u flags=%#x\n",
 			 cci_master->master, msgs[i].addr, msgs[i].len,
 			 msgs[i].flags);
-		if (msgs[i].flags & I2C_M_RD)
-			ret = cci_i2c_read(cci, cci_master->master,
-					   msgs[i].addr, msgs[i].buf,
-					   msgs[i].len);
-		else
-			ret = cci_i2c_write(cci, cci_master->master,
-					    msgs[i].addr, msgs[i].buf,
-					    msgs[i].len);
+		for (attempt = 0; attempt < 2; attempt++) {
+			if (msgs[i].flags & I2C_M_RD)
+				ret = cci_i2c_read(cci, cci_master->master,
+						   msgs[i].addr, msgs[i].buf,
+						   msgs[i].len);
+			else
+				ret = cci_i2c_write(cci, cci_master->master,
+						    msgs[i].addr, msgs[i].buf,
+						    msgs[i].len);
+			/*
+			 * A master can stop starting transfers (the queue
+			 * stays on its first command and no interrupt is
+			 * raised) while a target on the shared bus holds
+			 * SCL/SDA low. cci_run_queue() resets the controller
+			 * on such a timeout, so retry the message once on the
+			 * recovered controller instead of failing the caller.
+			 */
+			if (ret != -ETIMEDOUT)
+				break;
+
+			dev_dbg(cci->dev,
+				"retry xfer m%d addr=%#x after reset\n",
+				cci_master->master, msgs[i].addr);
+		}
 
 		if (ret < 0)
 			break;
