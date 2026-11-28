@@ -304,6 +304,16 @@
 		bias-disable;
 	};
 
+	/* 4.19 cam_sensor_wide_active: reset gpio29 as plain GPIO, 2 mA,
+	 * no bias.  gpiolib muxes the pad on request; this state pins the
+	 * pad settings to match the vendor boot. */
+	cam_reset_wide_default: cam-reset-wide-default-state {
+		pins = "gpio29";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+	};
+
 	cam_mclk1_default: cam-mclk1-default-state {
 		pins = "gpio14";
 		function = "cam_mclk";
@@ -1680,14 +1690,10 @@
 		 * ACKed on the bus, so this is the datasheet default rather
 		 * than a value read back from hardware. */
 		reg = <0x36>;
-		/*
-		 * The wide module has never ACKed on CCI0 (ADR-034/ADR-038),
-		 * so it cannot bind and would block the CAMSS async notifier
-		 * forever (no sensor<->CSIPHY links, no /dev/v4l-subdev*).
-		 * Keep the node for the wide bring-up but leave it disabled;
-		 * camss_parse_ports() also skips unavailable sensors.
-		 */
-		status = "disabled";
+		/* Enabled for the ov48b2q NACK bring-up test (2026-11-28):
+		 * probe now retries, power-cycles and runs a bus census on
+		 * chip-id failure instead of failing the async notifier. */
+		status = "okay";
 
 		clocks = <&camcc CAMCC_MCLK0_CLK>;
 		clock-names = "xvclk";
@@ -1707,7 +1713,7 @@
 		vdd2-supply = <&vreg_l9c_2p7>;
 
 		pinctrl-names = "default";
-		pinctrl-0 = <&cam_mclk0_default>;
+		pinctrl-0 = <&cam_mclk0_default>, <&cam_reset_wide_default>;
 
 		port {
 			ov48b2q_ep: endpoint {
