@@ -1821,10 +1821,11 @@
 
 		port {
 			ov08a10_ep: endpoint {
-				/* 4-lane, 500 MHz link per the OV08A10
-				 * mode table (1000 Mbps/lane).
+				/* 4-lane, 400 MHz link: the vendor camx
+				 * module table declares a 320 MHz output
+				 * pixel clock (800 Mbps/lane).
 				 */
-				link-frequencies = /bits/ 64 <500000000>;
+				link-frequencies = /bits/ 64 <400000000>;
 				data-lanes = <1 2 3 4>;
 				remote-endpoint = <&camss_csiphy0_ep>;
 			};

@@ -10,10 +10,10 @@
  *
  * Ported for SM7250 "vangogh" (Xiaomi Mi 10 Lite Zoom rear telephoto):
  *   - 19.2 MHz MCLK (CAMCC MCLK1), reset on tlmm gpio21 (active low pad)
- *   - 4-lane CSI-2 D-PHY, 500 MHz link (1008 Mbps/lane)
+ *   - 4-lane CSI-2 D-PHY, 400 MHz link (800 Mbps/lane, 320 Mpix/s)
  *   - supplies: DOVDD (VIO) / AVDD 2.8 V / DVDD 1.2 V / VDD2 1.8 V / VDD3 3.1 V
- * The global and 3264x2448 register tables are unchanged from the Intel
- * reference; the chip ID (0x300a) is 0x560841.
+ * The global and 3264x2448 register tables are the vendor camx sequences
+ * (sensormodule-tele.bin); the chip ID (0x300a) is 0x560841.
  */
 
 #include <linux/clk.h>
@@ -34,7 +34,7 @@
 #define OV08A10_REG_VALUE_16BIT		2
 #define OV08A10_REG_VALUE_24BIT		3
 
-#define OV08A10_LINK_FREQ_500MHZ	500000000ULL /* 1008 Mbps/lane */
+#define OV08A10_LINK_FREQ_400MHZ	400000000ULL /* 800 Mbps/lane */
 #define OV08A10_SCLK			120000000LL
 #define OV08A10_MCLK			19200000
 #define OV08A10_DATA_LANES		4
@@ -49,8 +49,8 @@
 
 /* vertical-timings from sensor */
 #define OV08A10_REG_VTS			0x380e
-#define OV08A10_VTS_30FPS		0x171a
-#define OV08A10_VTS_30FPS_MIN		0x171a
+#define OV08A10_VTS_30FPS		0x1724 /* vendor bin 0x13250 */
+#define OV08A10_VTS_30FPS_MIN		0x1724 /* vendor bin 0x13250 */
 #define OV08A10_VTS_MAX			0x7fff
 
 /* horizontal-timings from sensor */
@@ -98,7 +98,7 @@ static const char * const ov08a10_supply_names[] = {
 #define to_ov08a10(_sd)			container_of(_sd, struct ov08a10, sd)
 
 enum {
-	OV08A10_LINK_FREQ_500MHZ_INDEX,
+	OV08A10_LINK_FREQ_400MHZ_INDEX,
 };
 
 struct ov08a10_reg {
@@ -125,25 +125,29 @@ struct ov08a10_mode {
 	const struct ov08a10_reg_list reg_list;
 };
 
+/*
+ * Power-on init sequence, 3264x2448 RAW10, 19.2 MHz MCLK.
+ * Source: vendor camx module binary
+ * com.qti.sensormodule.vangogh_sunny_ov08a10_tele_i.bin
+ * (regSetting @0x2850, 230 writes), decoded 2026-11-28.
+ */
 static const struct ov08a10_reg ov08a10_global_setting[] = {
 	{0x0103, 0x01},
-//sl 1 1 ; delay 1ms
 	{0x0100, 0x00},
 	{0x0102, 0x01},
-	{0x0304, 0x01},//01;02;01    ;MCLK=19.2Mhz , 800 Mbps
-	{0x0305, 0xe0},//f4;76;f8
+	{0x0304, 0x03},
+	{0x0305, 0xb9},
 	{0x0306, 0x01},
 	{0x0307, 0x00},
 	{0x0323, 0x04},
 	{0x0324, 0x01},
-	{0x0325, 0x90},//;40    ;MCLK=19.2Mhz
-	{0x4837, 0x15},//14;10;14    ;MCLK=19.2Mhz , 800 Mbps
+	{0x0325, 0x90},
+	{0x4837, 0x0a},
 	{0x3009, 0x06},
-	{0x3012, 0x41},
+	{0x3012, 0x21},
 	{0x301e, 0x98},
 	{0x3026, 0x10},
 	{0x3027, 0x08},
-	{0x3106, 0x00},
 	{0x3216, 0x01},
 	{0x3217, 0x00},
 	{0x3218, 0x00},
@@ -157,8 +161,8 @@ static const struct ov08a10_reg ov08a10_global_setting[] = {
 	{0x3413, 0x00},
 	{0x3414, 0x00},
 	{0x3415, 0x00},
-	{0x3501, 0x16},
-	{0x3502, 0xfa},
+	{0x3501, 0x17},
+	{0x3502, 0x04},
 	{0x3504, 0x08},
 	{0x3508, 0x04},
 	{0x3509, 0x00},
@@ -170,7 +174,7 @@ static const struct ov08a10_reg ov08a10_global_setting[] = {
 	{0x360a, 0x66},
 	{0x360c, 0x20},
 	{0x361a, 0x80},
-	{0x361b, 0xd0},
+	{0x361b, 0x80},
 	{0x361c, 0x11},
 	{0x361d, 0x63},
 	{0x361e, 0x76},
@@ -232,12 +236,11 @@ static const struct ov08a10_reg ov08a10_global_setting[] = {
 	{0x380c, 0x03},
 	{0x380d, 0x86},
 	{0x380e, 0x17},
-	{0x380f, 0x1a},
-//@@ GRBG
+	{0x380f, 0x24},
 	{0x3810, 0x00},
 	{0x3811, 0x11},
 	{0x3812, 0x00},
-	{0x3813, 0x09},
+	{0x3813, 0x07},
 	{0x3814, 0x11},
 	{0x3815, 0x11},
 	{0x3820, 0x80},
@@ -304,7 +307,7 @@ static const struct ov08a10_reg ov08a10_global_setting[] = {
 	{0x4640, 0x01},
 	{0x4641, 0x04},
 	{0x4645, 0x03},
-	{0x4800, 0x00},
+	{0x4800, 0x60},
 	{0x4803, 0x18},
 	{0x4809, 0x2b},
 	{0x480e, 0x02},
@@ -343,7 +346,7 @@ static const struct ov08a10_reg ov08a10_global_setting[] = {
 	{0x5180, 0x00},
 	{0x5181, 0x3c},
 	{0x5182, 0x01},
-	{0x5183, 0xfc},
+	{0x5183, 0xff},
 	{0x5200, 0x4f},
 	{0x5203, 0x07},
 	{0x5208, 0xff},
@@ -361,15 +364,17 @@ static const struct ov08a10_reg ov08a10_global_setting[] = {
 	{0x58cb, 0x03},
 };
 
+/*
+ * Per-mode register set, 3264x2448 RAW10.
+ * Source: same vendor camx module binary (regSetting @0x768, 28 writes).
+ */
 static const struct ov08a10_reg mode_3264x2448_regs[] = {
-	{0x3800, 0x00},
-	{0x3801, 0x00},
-	{0x3802, 0x00},
-	{0x3803, 0x08},
-	{0x3804, 0x0c},
-	{0x3805, 0xdf},
-	{0x3806, 0x09},
-	{0x3807, 0xa7},
+	{0x0304, 0x03},
+	{0x0305, 0xb9},
+	{0x4837, 0x0a},
+	{0x3501, 0x17},
+	{0x3502, 0x04},
+	{0x3714, 0x63},
 	{0x3808, 0x0c},
 	{0x3809, 0xc0},
 	{0x380a, 0x09},
@@ -377,14 +382,21 @@ static const struct ov08a10_reg mode_3264x2448_regs[] = {
 	{0x380c, 0x03},
 	{0x380d, 0x86},
 	{0x380e, 0x17},
-	{0x380f, 0x1a},
-//@@ GRBG
-	{0x3810, 0x00},
+	{0x380f, 0x24},
 	{0x3811, 0x11},
-	{0x3812, 0x00},
-	{0x3813, 0x09},
+	{0x3813, 0x07},
 	{0x3814, 0x11},
 	{0x3815, 0x11},
+	{0x3820, 0xc4},
+	{0x3821, 0x04},
+	{0x4008, 0x02},
+	{0x4009, 0x11},
+	{0x4041, 0x07},
+	{0x4501, 0x00},
+	{0x450b, 0x00},
+	{0x4645, 0x03},
+	{0x4856, 0x58},
+	{0x5001, 0x5a},
 };
 
 static const char * const ov08a10_test_pattern_menu[] = {
@@ -396,11 +408,11 @@ static const char * const ov08a10_test_pattern_menu[] = {
 };
 
 static const s64 link_freq_menu_items[] = {
-	OV08A10_LINK_FREQ_500MHZ,
+	OV08A10_LINK_FREQ_400MHZ,
 };
 
 static const struct ov08a10_link_freq_config link_freq_configs[] = {
-	[OV08A10_LINK_FREQ_500MHZ_INDEX] = {
+	[OV08A10_LINK_FREQ_400MHZ_INDEX] = {
 		.reg_list = {
 			.num_of_regs = ARRAY_SIZE(ov08a10_global_setting),
 			.regs = ov08a10_global_setting,
@@ -419,7 +431,7 @@ static const struct ov08a10_mode supported_modes[] = {
 			.num_of_regs = ARRAY_SIZE(mode_3264x2448_regs),
 			.regs = mode_3264x2448_regs,
 		},
-		.link_freq_index = OV08A10_LINK_FREQ_500MHZ_INDEX,
+		.link_freq_index = OV08A10_LINK_FREQ_400MHZ_INDEX,
 	},
 };
 
@@ -709,9 +721,9 @@ static int ov08a10_init_controls(struct ov08a10 *ov08a10)
 
 	ov08a10->pixel_rate = v4l2_ctrl_new_std(ctrl_hdlr, &ov08a10_ctrl_ops,
 						V4L2_CID_PIXEL_RATE, 0,
-						to_pixel_rate(OV08A10_LINK_FREQ_500MHZ_INDEX),
+						to_pixel_rate(OV08A10_LINK_FREQ_400MHZ_INDEX),
 						1,
-						to_pixel_rate(OV08A10_LINK_FREQ_500MHZ_INDEX));
+						to_pixel_rate(OV08A10_LINK_FREQ_400MHZ_INDEX));
 
 	ov08a10->vblank = v4l2_ctrl_new_std(ctrl_hdlr, &ov08a10_ctrl_ops,
 					    V4L2_CID_VBLANK,
