@@ -727,9 +727,12 @@ static int ov08a10_init_controls(struct ov08a10 *ov08a10)
 
 	ov08a10->vblank = v4l2_ctrl_new_std(ctrl_hdlr, &ov08a10_ctrl_ops,
 					    V4L2_CID_VBLANK,
-					    ov08a10->cur_mode->vts_min,
-					    OV08A10_VTS_MAX, 1,
-					    ov08a10->cur_mode->vts_def);
+					    ov08a10->cur_mode->vts_min -
+					    ov08a10->cur_mode->height,
+					    OV08A10_VTS_MAX -
+					    ov08a10->cur_mode->height, 1,
+					    ov08a10->cur_mode->vts_def -
+					    ov08a10->cur_mode->height);
 
 	h_blank = to_pixels_per_line(ov08a10->cur_mode->hts,
 				     ov08a10->cur_mode->link_freq_index) -
