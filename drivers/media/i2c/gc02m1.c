@@ -14,7 +14,7 @@
  *   - single CSI-2 D-PHY lane (reference configuration)
  *   - supplies: DOVDD (gpio122 VIO) / AVDD 2.8 V (PM8008 L3P) /
  *     DVDD 1.8 V (PM8008 L6P) / VDD2 3.1 V (PM8008 L9C)
- *   - chip id 0xf0/0xf1 read as 0x02e1
+ *   - chip id 0xf0/0xf1 read as 0x02e0 (vendor module bin + diag4 hw)
  *
  * NOTE: the global register table is the Rockchip GC02M0 sequence, which was
  * validated at a 24 MHz XVCLK.  The vangogh board clocks this sensor at
@@ -39,7 +39,11 @@
 #define GC02M1_PIXEL_RATE		(GC02M1_MIPI_LINK_FREQ * 2LL * 1LL / 10)
 #define GC02M1_XVCLK_FREQ		19200000
 
-#define GC02M1_CHIP_ID			0x02e1
+/* 0x02e0, not the Rockchip gc02m0 reference value 0x02e1: the Xiaomi
+ * vendor module bin (com.qti.sensormodule.monet_ofilm_gc02m1_macro_ii.bin,
+ * 0xf0/0x02e0 at offset 0xeaa0) and diag4 (raw 0xf0/0xf1 = 0x02/0xe0 on
+ * cci0/master0 at 7-bit 0x10) both read 0x02e0 for this part. */
+#define GC02M1_CHIP_ID			0x02e0
 #define GC02M1_REG_CHIP_ID_H		0xf0
 #define GC02M1_REG_CHIP_ID_L		0xf1
 #define GC02M1_SENSOR_ID(_msb, _lsb)	((_msb) << 8 | (_lsb))

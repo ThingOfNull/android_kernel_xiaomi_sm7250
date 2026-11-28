@@ -1636,13 +1636,19 @@
 	 * rearcam-HANDOFF.md.  ADR-053: any node that is "okay" but does not
 	 * ACK blocks the CAMSS async notifier, so keep it disabled.
 	 */
-	gc02m1: camera@37 {
+	gc02m1: camera@10 {
 		compatible = "galaxycore,gc02m1";
-		/* Datasheet default 7-bit address; no usable slaveAddr
-		 * was recoverable from the vendor module bin.  Unverified.
+		/* 7-bit address 0x10: diag4 (2026-11-28) proved the macro die
+		 * ACKs on cci0/master0 at 0x10 and returns raw chip id
+		 * 0xf0/0xf1 = 0x02e0; the datasheet-default 0x37 NACKs.  The
+		 * vendor module bin (com.qti.sensormodule.monet_ofilm_gc02m1_
+		 * macro_ii.bin) carries the same 0xf0/0x02e0 id pair at file
+		 * offset 0xeaa0.  0x10 does not collide with the front
+		 * ov16a1q (0x36) on this bus; ov8856's camera@10 lives on the
+		 * separate &cci1_i2c0 bus.
 		 */
-		reg = <0x37>;
-		status = "disabled";
+		reg = <0x10>;
+		status = "okay";
 
 		clocks = <&camcc CAMCC_MCLK4_CLK>;
 		clock-names = "xvclk";
