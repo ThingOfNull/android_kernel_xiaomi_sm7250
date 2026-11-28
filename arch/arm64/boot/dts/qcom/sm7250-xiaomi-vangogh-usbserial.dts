@@ -304,15 +304,16 @@
 		bias-disable;
 	};
 
-	/* 4.19 cam_sensor_wide_active: reset gpio29 as plain GPIO, 2 mA,
-	 * no bias.  gpiolib muxes the pad on request; this state pins the
-	 * pad settings to match the vendor boot. */
-	cam_reset_wide_default: cam-reset-wide-default-state {
-		pins = "gpio29";
-		function = "gpio";
-		drive-strength = <2>;
-		bias-disable;
-	};
+	/* The 4.19 cam_sensor_wide_active pad config cannot be reproduced as
+	 * a pinctrl-0 state on this kernel.  pinctrl-msm sets .strict = true
+	 * and the sm7250 "gpio" function is registered without
+	 * PINFUNCTION_FLAG_GPIO (MSM_PIN_FUNCTION -> PINCTRL_PINFUNCTION), so
+	 * a function="gpio" state applied at bind claims the pin as a mux for
+	 * this device; the driver's later reset-gpios request (owner
+	 * "f000000.pinctrl:N") then fails with -EINVAL and reset stays
+	 * asserted.  The ov48b2q driver owns gpio29 via reset-gpios, and
+	 * gpiolib's pinctrl_gpio_request() muxes the pad to GPIO itself, so
+	 * no pinctrl-0 state is listed for it. */
 
 	cam_mclk1_default: cam-mclk1-default-state {
 		pins = "gpio14";
@@ -1713,7 +1714,11 @@
 		vdd2-supply = <&vreg_l9c_2p7>;
 
 		pinctrl-names = "default";
-		pinctrl-0 = <&cam_mclk0_default>, <&cam_reset_wide_default>;
+		/* No reset pinconf here: see the &tlmm note above.  gpiolib
+		 * muxes gpio29 to GPIO when the driver requests reset-gpios;
+		 * a function="gpio" pinctrl state on the same node makes that
+		 * request fail with -EINVAL under pinctrl-msm strict mode. */
+		pinctrl-0 = <&cam_mclk0_default>;
 
 		port {
 			ov48b2q_ep: endpoint {
