@@ -1415,6 +1415,13 @@ config TOUCHSCREEN_HIMAX_HX83112B
 	  module will be called himax_hx83112b.
 
 
+config TOUCHSCREEN_COMMON
+	bool "Common touchpanel sysfs interface (/sys/touchpanel)"
+	default y
+	help
+	  Say Y here to expose common touchpanel controls (such as
+	  /sys/touchpanel/double_tap) for Android PowerHAL and sensors.
+
 source "drivers/input/touchscreen/novatek-nt36672c/Kconfig"
 source "drivers/input/touchscreen/focaltech_touch/Kconfig"
 source "drivers/input/touchscreen/xiaomi/Kconfig"

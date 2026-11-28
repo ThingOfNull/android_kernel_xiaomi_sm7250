@@ -33,7 +33,7 @@
 * Included header files
 *****************************************************************************/
 #include "focaltech_core.h"
-#if defined(CONFIG_DRM) && defined(DRM_ADD_COMPLETE)
+#if defined(CONFIG_DRM)
 #include <linux/notifier.h>
 #include <linux/fb.h>
 #include <drm/drm_notifier_mi.h>
@@ -1897,7 +1897,7 @@ static int fts_bl_state_chg_callback(struct notifier_block *nb,
 }
 #endif
 
-#if defined(CONFIG_DRM) && defined(DRM_ADD_COMPLETE)
+#if defined(CONFIG_DRM)
 /*****************************************************************************
 *  Name: fb_notifier_callback
 *  Brief:
@@ -2274,7 +2274,7 @@ static int fts_ts_probe(struct i2c_client *client)
 	ts_data->dev_pm_suspend = false;
 	init_completion(&ts_data->dev_pm_suspend_completion);
 
-#if  defined(CONFIG_DRM) && defined(DRM_ADD_COMPLETE)
+#if defined(CONFIG_DRM)
 	ts_data->fb_notif.notifier_call = fb_notifier_callback;
 	ret = mi_drm_register_client(&ts_data->fb_notif);
 	if (ret) {
@@ -2417,7 +2417,7 @@ static void fts_ts_remove(struct i2c_client *client)
 #endif
 
 	power_supply_unreg_notifier(&ts_data->power_supply_notifier);
-#if defined(CONFIG_DRM) && defined(DRM_ADD_COMPLETE)
+#if defined(CONFIG_DRM)
 	if (mi_drm_unregister_client(&ts_data->fb_notif))
 		FTS_ERROR("Error occurred while unregistering fb_notifier.");
 #elif defined(CONFIG_HAS_EARLYSUSPEND)

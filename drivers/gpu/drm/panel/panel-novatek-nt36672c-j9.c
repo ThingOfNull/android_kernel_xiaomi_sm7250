@@ -14,6 +14,7 @@
 
 #include <drm/drm_mipi_dsi.h>
 #include <drm/drm_modes.h>
+#include <drm/drm_notifier_mi.h>
 #include <drm/drm_panel.h>
 #include <drm/drm_probe_helper.h>
 
@@ -134,6 +135,16 @@ static int j9_38_0a_0a_prepare(struct drm_panel *panel)
 		return ret;
 	}
 
+	{
+		int blank = MI_DRM_BLANK_UNBLANK;
+		struct mi_drm_notifier evdata = {
+			.id = MSM_DRM_PRIMARY_DISPLAY,
+			.data = &blank,
+		};
+
+		mi_drm_notifier_call_chain(MI_DRM_EVENT_BLANK, &evdata);
+	}
+
 	return 0;
 }
 
@@ -142,6 +153,16 @@ static int j9_38_0a_0a_unprepare(struct drm_panel *panel)
 	struct j9_38_0a_0a *ctx = to_j9_38_0a_0a(panel);
 	struct device *dev = &ctx->dsi->dev;
 	int ret;
+
+	{
+		int blank = MI_DRM_BLANK_POWERDOWN;
+		struct mi_drm_notifier evdata = {
+			.id = MSM_DRM_PRIMARY_DISPLAY,
+			.data = &blank,
+		};
+
+		mi_drm_notifier_call_chain(MI_DRM_EVENT_BLANK, &evdata);
+	}
 
 	ret = j9_38_0a_0a_off(ctx);
 	if (ret < 0)
