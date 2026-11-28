@@ -34,10 +34,10 @@
 #define OV08A10_REG_VALUE_16BIT		2
 #define OV08A10_REG_VALUE_24BIT		3
 
-#define OV08A10_LINK_FREQ_400MHZ	400000000ULL /* 800 Mbps/lane */
+#define OV08A10_LINK_FREQ_800MHZ	800000000ULL /* 1600 Mbps/lane (2-lane) */
 #define OV08A10_SCLK			120000000LL
 #define OV08A10_MCLK			19200000
-#define OV08A10_DATA_LANES		4
+#define OV08A10_DATA_LANES		2
 #define OV08A10_RGB_DEPTH		10
 
 #define OV08A10_REG_CHIP_ID		0x300a
@@ -408,7 +408,7 @@ static const char * const ov08a10_test_pattern_menu[] = {
 };
 
 static const s64 link_freq_menu_items[] = {
-	OV08A10_LINK_FREQ_400MHZ,
+	OV08A10_LINK_FREQ_800MHZ,
 };
 
 static const struct ov08a10_link_freq_config link_freq_configs[] = {
@@ -734,9 +734,10 @@ static int ov08a10_init_controls(struct ov08a10 *ov08a10)
 					    ov08a10->cur_mode->vts_def -
 					    ov08a10->cur_mode->height);
 
-	h_blank = to_pixels_per_line(ov08a10->cur_mode->hts,
-				     ov08a10->cur_mode->link_freq_index) -
-				     ov08a10->cur_mode->width;
+	h_blank = max_t(s32, 0,
+			(s32)to_pixels_per_line(ov08a10->cur_mode->hts,
+						ov08a10->cur_mode->link_freq_index) -
+			(s32)ov08a10->cur_mode->width);
 	ov08a10->hblank = v4l2_ctrl_new_std(ctrl_hdlr, &ov08a10_ctrl_ops,
 					    V4L2_CID_HBLANK, h_blank, h_blank,
 					    1, h_blank);
@@ -962,8 +963,10 @@ static int ov08a10_set_format(struct v4l2_subdev *sd,
 					 vblank_def);
 		__v4l2_ctrl_s_ctrl(ov08a10->vblank, vblank_def);
 
-		h_blank = to_pixels_per_line(mode->hts, mode->link_freq_index) -
-			  mode->width;
+		h_blank = max_t(s32, 0,
+				(s32)to_pixels_per_line(mode->hts,
+							mode->link_freq_index) -
+				(s32)mode->width);
 		__v4l2_ctrl_modify_range(ov08a10->hblank, h_blank, h_blank, 1,
 					 h_blank);
 	}

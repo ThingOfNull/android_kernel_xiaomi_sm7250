@@ -235,13 +235,15 @@ static int csiphy_set_power(struct v4l2_subdev *sd, int on)
 			return ret;
 		}
 
-		enable_irq(csiphy->irq);
+		if (csiphy->irq)
+			enable_irq(csiphy->irq);
 
 		csiphy->res->hw_ops->reset(csiphy);
 
 		csiphy->res->hw_ops->hw_version_read(csiphy, dev);
 	} else {
-		disable_irq(csiphy->irq);
+		if (csiphy->irq)
+			disable_irq(csiphy->irq);
 
 		camss_disable_clocks(csiphy->nclocks, csiphy->clock);
 
@@ -590,7 +592,7 @@ int msm_csiphy_subdev_init(struct camss *camss,
 
 	csiphy->camss = camss;
 	csiphy->id = id;
-	csiphy->cfg.combo_mode = 0;
+	csiphy->cfg.combo_mode = (res->csiphy.id != id) ? 1 : 0;
 	csiphy->res = &res->csiphy;
 
 	ret = csiphy->res->hw_ops->init(csiphy);
@@ -599,38 +601,44 @@ int msm_csiphy_subdev_init(struct camss *camss,
 
 	/* Memory */
 
-	csiphy->base = devm_platform_ioremap_resource_byname(pdev, res->reg[0]);
-	if (IS_ERR(csiphy->base))
-		return PTR_ERR(csiphy->base);
-
-	if (camss->res->version == CAMSS_8x16 ||
-	    camss->res->version == CAMSS_8x39 ||
-	    camss->res->version == CAMSS_8x53 ||
-	    camss->res->version == CAMSS_8x96) {
-		csiphy->base_clk_mux =
-			devm_platform_ioremap_resource_byname(pdev, res->reg[1]);
-		if (IS_ERR(csiphy->base_clk_mux))
-			return PTR_ERR(csiphy->base_clk_mux);
-	} else {
+	if (csiphy->cfg.combo_mode) {
+		csiphy->base = camss->csiphy[res->csiphy.id].base;
 		csiphy->base_clk_mux = NULL;
-	}
+		csiphy->irq = 0;
+	} else {
+		csiphy->base = devm_platform_ioremap_resource_byname(pdev, res->reg[0]);
+		if (IS_ERR(csiphy->base))
+			return PTR_ERR(csiphy->base);
 
-	/* Interrupt */
+		if (camss->res->version == CAMSS_8x16 ||
+		    camss->res->version == CAMSS_8x39 ||
+		    camss->res->version == CAMSS_8x53 ||
+		    camss->res->version == CAMSS_8x96) {
+			csiphy->base_clk_mux =
+				devm_platform_ioremap_resource_byname(pdev, res->reg[1]);
+			if (IS_ERR(csiphy->base_clk_mux))
+				return PTR_ERR(csiphy->base_clk_mux);
+		} else {
+			csiphy->base_clk_mux = NULL;
+		}
 
-	ret = platform_get_irq_byname(pdev, res->interrupt[0]);
-	if (ret < 0)
-		return ret;
+		/* Interrupt */
 
-	csiphy->irq = ret;
-	snprintf(csiphy->irq_name, sizeof(csiphy->irq_name), "%s_%s%d",
-		 dev_name(dev), MSM_CSIPHY_NAME, csiphy->id);
+		ret = platform_get_irq_byname(pdev, res->interrupt[0]);
+		if (ret < 0)
+			return ret;
 
-	ret = devm_request_irq(dev, csiphy->irq, csiphy->res->hw_ops->isr,
-			       IRQF_TRIGGER_RISING | IRQF_NO_AUTOEN,
-			       csiphy->irq_name, csiphy);
-	if (ret < 0) {
-		dev_err(dev, "request_irq failed: %d\n", ret);
-		return ret;
+		csiphy->irq = ret;
+		snprintf(csiphy->irq_name, sizeof(csiphy->irq_name), "%s_%s%d",
+			 dev_name(dev), MSM_CSIPHY_NAME, csiphy->id);
+
+		ret = devm_request_irq(dev, csiphy->irq, csiphy->res->hw_ops->isr,
+				       IRQF_TRIGGER_RISING | IRQF_NO_AUTOEN,
+				       csiphy->irq_name, csiphy);
+		if (ret < 0) {
+			dev_err(dev, "request_irq failed: %d\n", ret);
+			return ret;
+		}
 	}
 
 	/* Clocks */
@@ -682,19 +690,19 @@ int msm_csiphy_subdev_init(struct camss *camss,
 
 		csiphy->rate_set[i] = csiphy_match_clock_name(clock->name,
 							      "csiphy%d_timer",
-							      csiphy->id);
+							      csiphy->res->id);
 		if (csiphy->rate_set[i])
 			continue;
 
 		if (camss->res->version == CAMSS_660) {
 			csiphy->rate_set[i] = csiphy_match_clock_name(clock->name,
 								      "csi%d_phy",
-								       csiphy->id);
+								       csiphy->res->id);
 			if (csiphy->rate_set[i])
 				continue;
 		}
 
-		csiphy->rate_set[i] = csiphy_match_clock_name(clock->name, "csiphy%d", csiphy->id);
+		csiphy->rate_set[i] = csiphy_match_clock_name(clock->name, "csiphy%d", csiphy->res->id);
 	}
 
 	/* CSIPHY supplies */

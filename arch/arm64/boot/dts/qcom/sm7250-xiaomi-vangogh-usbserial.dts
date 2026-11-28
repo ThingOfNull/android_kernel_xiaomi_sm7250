@@ -1514,13 +1514,12 @@
 
 	ports {
 		port@0 {
-			/* Rear telephoto OV08A10: 4-lane D-PHY,
-			 * csiphy-sd-index 0 in the vendor 4.19 DT
-			 * (qcom,camera position "tele").
+			/* Rear telephoto OV08A10: 2-lane D-PHY (vendor bin
+			 * laneCount=2, laneAssign=0x10), csiphy-sd-index 0.
 			 */
 			camss_csiphy0_ep: endpoint {
 				clock-lanes = <7>;
-				data-lanes = <0 1 2 3>;
+				data-lanes = <0 1>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				remote-endpoint = <&ov08a10_ep>;
 			};
@@ -1562,6 +1561,18 @@
 				data-lanes = <0 1 2 3>;
 				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
 				remote-endpoint = <&ov48b2q_ep>;
+			};
+		};
+
+		port@4 {
+			/* Rear macro GC02M1: 1-lane D-PHY on CSIPHY2 combo half
+			 * (vendor bin laneCount=1, laneAssign=0x2, isComboMode=1:
+			 * physical lane 2 + combo clock on lane 3). */
+			camss_csiphy4_ep: endpoint {
+				clock-lanes = <6>;
+				data-lanes = <2>;
+				bus-type = <MEDIA_BUS_TYPE_CSI2_DPHY>;
+				remote-endpoint = <&gc02m1_ep>;
 			};
 		};
 	};
@@ -1668,6 +1679,7 @@
 			gc02m1_ep: endpoint {
 				link-frequencies = /bits/ 64 <328000000>;
 				data-lanes = <1>;
+				remote-endpoint = <&camss_csiphy4_ep>;
 			};
 		};
 	};
@@ -1821,12 +1833,12 @@
 
 		port {
 			ov08a10_ep: endpoint {
-				/* 4-lane, 400 MHz link: the vendor camx
-				 * module table declares a 320 MHz output
-				 * pixel clock (800 Mbps/lane).
+				/* 2-lane, 800 MHz link: vendor camx module bin
+				 * declares laneCount=2, laneAssign=0x10, 320 MHz
+				 * output pixel clock (1600 Mbps/lane).
 				 */
-				link-frequencies = /bits/ 64 <400000000>;
-				data-lanes = <1 2 3 4>;
+				link-frequencies = /bits/ 64 <800000000>;
+				data-lanes = <1 2>;
 				remote-endpoint = <&camss_csiphy0_ep>;
 			};
 		};

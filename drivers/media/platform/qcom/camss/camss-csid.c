@@ -22,7 +22,12 @@
 #include <media/v4l2-event.h>
 #include <media/v4l2-subdev.h>
 
+#include <linux/moduleparam.h>
 #include "camss-csid.h"
+
+static unsigned int combo_phy_sel = 2;
+module_param(combo_phy_sel, uint, 0644);
+MODULE_PARM_DESC(combo_phy_sel, "CSID PHY_NUM_SEL for SM7250 CSIPHY2 combo half (default 2)");
 #include "camss-csid-gen1.h"
 #include "camss.h"
 
@@ -1287,7 +1292,8 @@ static int csid_link_setup(struct media_entity *entity,
 			if (!csiphy->cfg.csi2)
 				return -EPERM;
 
-			csid->phy.csiphy_id = csiphy->id;
+			csid->phy.csiphy_id = csiphy->cfg.combo_mode ?
+					      combo_phy_sel : csiphy->id;
 
 			lane_cfg = &csiphy->cfg.csi2->lane_cfg;
 			csid->phy.lane_cnt = lane_cfg->num_data;
