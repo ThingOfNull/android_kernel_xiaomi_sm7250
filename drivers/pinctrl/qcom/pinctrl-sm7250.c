@@ -58,6 +58,13 @@
 		.mux_bit = 2,				\
 		.pull_bit = 0,				\
 		.drv_bit = 6,				\
+		/* eGPIO: ctl bit 11 = "present" (hw capability, read only),\n\
+		 * bit 12 = "enable" (TLMM owns the pad).  Same bit positions\n\
+		 * as the 4.19 lito driver; without bit 12 the APPS output\n\
+		 * stage is disconnected and the pad just follows its bias.\n\
+		 */						\
+		.egpio_enable = 12,			\
+		.egpio_present = 11,			\
 		.oe_bit = 9,				\
 		.in_bit = 0,				\
 		.out_bit = 1,				\

@@ -235,8 +235,13 @@ static int msm_pinmux_set_mux(struct pinctrl_dev *pctldev,
 	} else {
 		val &= ~mask;
 		val |= i << g->mux_bit;
-		/* Claim ownership of pin if egpio capable */
-		if (egpio_func && val & BIT(g->egpio_present))
+		/* Claim ownership of pin if egpio capable.  Some SoCs (e.g.
+		 * lito/sm7250) have no eGPIO mux function but still expose the
+		 * ability bit in ctl; covering both keeps every other SoC's
+		 * behaviour identical (egpio_present is 0 when not modelled).
+		 */
+		if ((egpio_func || g->egpio_present) &&
+		    val & BIT(g->egpio_present))
 			val |= BIT(g->egpio_enable);
 	}
 
