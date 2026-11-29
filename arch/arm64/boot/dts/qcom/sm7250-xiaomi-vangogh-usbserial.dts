@@ -1734,6 +1734,8 @@
 		dvdd-in-supply = <&vreg_s8c_1p35>;
 		/* 4.19 cam_v_custom1 = L9C 3.1 V on this module. */
 		vdd2-supply = <&vreg_l9c_2p7>;
+		/* 4.19 actuator_rear_wide cam_vaf = L7P 2.8 V (DW9800W VCM). */
+		vaf-supply = <&vreg_l7p_2p8>;
 
 		pinctrl-names = "default";
 		/* No reset pinconf here: see the &tlmm note above.  gpiolib

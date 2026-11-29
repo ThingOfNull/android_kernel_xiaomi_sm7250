@@ -899,7 +899,7 @@ static int __init vlog_init(void)
 	 * and enqueuing on it triggers a "deprecated workqueue" splat.  A single
 	 * max_active slot also keeps the dumps serialised alongside vlog_lock.
 	 */
-	vlog_wq = alloc_workqueue("vlog", 0, 1);
+	vlog_wq = alloc_workqueue("vlog", WQ_UNBOUND, 1);
 	if (!vlog_wq)
 		vlog_wq = system_wq;
 
