@@ -689,7 +689,7 @@ static int handle_step_chg_config(struct step_chg_info *chip)
 
 	/* Do not drop step-chg index, if input supply is present */
 	fcc_ua = chip->step_chg_config->fcc_cfg[chip->step_index].value;
-	pr_info("batt_volt=%d, step_fcc_ua=%d\n", pval.intval, fcc_ua);
+	pr_debug("batt_volt=%d, step_fcc_ua=%d\n", pval.intval, fcc_ua);
 
 	if (!chip->fcc_votable)
 		chip->fcc_votable = find_votable("FCC");
@@ -703,7 +703,7 @@ static int handle_step_chg_config(struct step_chg_info *chip)
 		vote(chip->fcc_votable, STEP_CHG_VOTER, true, fcc_ua);
 	}
 
-	pr_info("%s = %d Step-FCC = %duA taper-fcc: %d\n",
+	pr_debug("%s = %d Step-FCC = %duA taper-fcc: %d\n",
 		chip->step_chg_config->param.prop_name, pval.intval,
 		get_client_vote(chip->fcc_votable, STEP_CHG_VOTER),
 		chip->taper_fcc);
@@ -890,11 +890,11 @@ static int handle_jeita(struct step_chg_info *chip)
 		return rc;
 	}
 	batt_soc = pval.intval;
-	pr_info("%s:batt_soc=%d\n", __func__, batt_soc);
+	pr_debug("%s:batt_soc=%d\n", __func__, batt_soc);
 
 	rc = power_supply_get_property(chip->bms_psy,
 				POWER_SUPPLY_PROP_FASTCHARGE_MODE, &pval);
-	pr_err("%s:fastcharge_mode=%d\n", __func__, pval.intval);
+	pr_debug("%s:fastcharge_mode=%d\n", __func__, pval.intval);
 	if (rc < 0) {
 		pr_err("Couldn't read fastcharge mode fail rc=%d\n", rc);
 		return rc;
@@ -947,7 +947,7 @@ static int handle_jeita(struct step_chg_info *chip)
 	}
         pd_authentication = pval.intval;
 
-	pr_err("pd_authentication = %d, charger_type = %d, batt_soc = %d, fascharge_mode = %d hvdcp3_type = %d\n",
+	pr_debug("pd_authentication = %d, charger_type = %d, batt_soc = %d, fascharge_mode = %d hvdcp3_type = %d\n",
 			pd_authentication, charger_type, batt_soc, fastcharge_mode, hvdcp3_type);
 
 #ifdef CONFIG_SMB1398_CHARGER

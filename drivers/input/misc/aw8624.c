@@ -2637,8 +2637,8 @@ static int aw8624_parse_dt(struct device *dev, struct aw8624 *aw8624,
 		rc = of_property_read_u32(child_node, "qcom,wf-repeat-count",
 					  &tmp);
 		if (rc < 0) {
-			printk("%s Read  qcom,wf-repeat-count failed !\n",
-			       __func__);
+			pr_debug("%s Read  qcom,wf-repeat-count failed !\n",
+				 __func__);
 		} else {
 			for (j = 0; j < ARRAY_SIZE(wf_repeat); j++)
 				if (tmp <= wf_repeat[j])
@@ -2647,13 +2647,13 @@ static int aw8624_parse_dt(struct device *dev, struct aw8624 *aw8624,
 			effect->wf_repeat_n = j;
 		}
 
-		printk("%s ---%d \n", __func__, __LINE__);
+		pr_debug("%s ---%d \n", __func__, __LINE__);
 
 		rc = of_property_read_u32(child_node, "qcom,wf-s-repeat-count",
 					  &tmp);
 		if (rc < 0) {
-			printk("%s Read  qcom,wf-s-repeat-count failed !\n",
-			       __func__);
+			pr_debug("%s Read  qcom,wf-s-repeat-count failed !\n",
+				 __func__);
 		} else {
 			for (j = 0; j < ARRAY_SIZE(wf_s_repeat); j++)
 				if (tmp <= wf_s_repeat[j])

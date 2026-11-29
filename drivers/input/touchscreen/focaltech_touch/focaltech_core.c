@@ -150,7 +150,7 @@ int fts_wait_tp_to_valid(struct i2c_client *client)
 		if ((ret < 0) || (reg_value != chip_id)) {
 			FTS_ERROR("TP Not Ready, ReadData = 0x%x ret = %d\n", reg_value, ret);
 		} else if (reg_value == chip_id) {
-			FTS_ERROR("TP Ready, Device ID = 0x%x", reg_value);
+			FTS_INFO("TP Ready, Device ID = 0x%x", reg_value);
 			return 0;
 		}
 		cnt++;
@@ -495,7 +495,7 @@ static int fts_pinctrl_init(struct fts_ts_data *ts)
 
 	ts->pins_release = pinctrl_lookup_state(ts->pinctrl, "pmx_ts_release");
 	if (IS_ERR_OR_NULL(ts->pins_release)) {
-		FTS_ERROR("Pin state[release] not found");
+		FTS_INFO("Pin state[release] not found");
 		ret = PTR_ERR(ts->pins_release);
 	}
 

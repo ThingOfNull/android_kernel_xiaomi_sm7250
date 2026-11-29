@@ -381,7 +381,15 @@ static ssize_t nfc_write(struct file *filp, const char __user *buf,
 		goto out;
 	}
 
-	ret = i2c_master_send(nqx_dev->client, tmp, count);
+	for (int retry = 0; retry < 5; retry++) {
+		ret = i2c_master_send(nqx_dev->client, tmp, count);
+		if (ret == count)
+			break;
+		if (ret != -ENXIO)
+			break;
+		/* SN1xx/NQxxx wakes from I2C standby in ~2-5 ms after first address pulse */
+		usleep_range(2000, 2500);
+	}
 	if (ret != count) {
 		dev_err(&nqx_dev->client->dev,
 		"%s: failed to write %d\n", __func__, ret);
@@ -689,7 +697,7 @@ static int nfc_ldo_config(struct i2c_client *client, struct nqx_dev *nqx_dev)
 		}
 	} else {
 		nqx_dev->reg = NULL;
-		dev_err(&client->dev,
+		dev_dbg(&client->dev,
 			"%s: regulator entry not present\n", __func__);
 		// return success as it's optional to configure LDO
 		return 0;
@@ -1460,7 +1468,7 @@ static int nfc_parse_dt(struct device *dev, struct nqx_platform_data *pdata)
 			(u32 *) pdata->vdd_levels,
 			ARRAY_SIZE(pdata->vdd_levels));
 	if (r) {
-		dev_err(dev, "error reading NFC VDDIO min and max value\n");
+		dev_dbg(dev, "optional NFC VDDIO min/max not set, using defaults\n");
 		/* set default as per datasheet */
 		pdata->vdd_levels[0] = NFC_VDDIO_MIN;
 		pdata->vdd_levels[1] = NFC_VDDIO_MAX;
@@ -1469,7 +1477,7 @@ static int nfc_parse_dt(struct device *dev, struct nqx_platform_data *pdata)
 	/* optional property */
 	r = of_property_read_u32(np, NFC_LDO_CUR_DT_NAME, &pdata->max_current);
 	if (r) {
-		dev_err(dev, "error reading NFC current value\n");
+		dev_dbg(dev, "optional NFC current not set, using default\n");
 		/* set default as per datasheet */
 		pdata->max_current = NFC_CURRENT_MAX;
 	}

@@ -1154,8 +1154,8 @@ static int ov16a1q_set_fmt(struct v4l2_subdev *sd,
 				   mode->link_freq_idx);
 		ov16a1q->cur_fps = mode->max_fps;
 	}
-	dev_info(&ov16a1q->client->dev, "%s: mode->link_freq_idx(%d)",
-		 __func__, mode->link_freq_idx);
+	dev_dbg(&ov16a1q->client->dev, "%s: mode->link_freq_idx(%d)",
+		__func__, mode->link_freq_idx);
 
 	mutex_unlock(&ov16a1q->mutex);
 
@@ -2180,7 +2180,7 @@ static int ov16a1q_probe(struct i2c_client *client)
 			&hdr_mode);
 	if (ret) {
 		hdr_mode = NO_HDR;
-		dev_warn(dev, " Get hdr mode failed! no hdr default\n");
+		dev_dbg(dev, " Get hdr mode failed! no hdr default\n");
 	}
 	ov16a1q->cfg_num = ARRAY_SIZE(supported_modes);
 	for (i = 0; i < ov16a1q->cfg_num; i++) {
@@ -2200,7 +2200,7 @@ static int ov16a1q_probe(struct i2c_client *client)
 
 	ov16a1q->power_gpio = devm_gpiod_get(dev, "power", GPIOD_OUT_LOW);
 	if (IS_ERR(ov16a1q->power_gpio))
-		dev_warn(dev, "Failed to get power-gpios, maybe no use\n");
+		dev_dbg(dev, "Failed to get power-gpios, maybe no use\n");
 
 	ov16a1q->reset_gpio = devm_gpiod_get(dev, "reset", GPIOD_OUT_LOW);
 	if (IS_ERR(ov16a1q->reset_gpio))
@@ -2208,7 +2208,7 @@ static int ov16a1q_probe(struct i2c_client *client)
 
 	ov16a1q->pwdn_gpio = devm_gpiod_get(dev, "pwdn", GPIOD_OUT_LOW);
 	if (IS_ERR(ov16a1q->pwdn_gpio))
-		dev_warn(dev, "Failed to get pwdn-gpios\n");
+		dev_dbg(dev, "Failed to get pwdn-gpios\n");
 
 	ret = ov16a1q_configure_regulators(ov16a1q);
 	if (ret) {
@@ -2222,13 +2222,13 @@ static int ov16a1q_probe(struct i2c_client *client)
 			pinctrl_lookup_state(ov16a1q->pinctrl,
 					     OF_CAMERA_PINCTRL_STATE_DEFAULT);
 		if (IS_ERR(ov16a1q->pins_default))
-			dev_err(dev, "could not get default pinstate\n");
+			dev_dbg(dev, "could not get default pinstate\n");
 
 		ov16a1q->pins_sleep =
 			pinctrl_lookup_state(ov16a1q->pinctrl,
 					     OF_CAMERA_PINCTRL_STATE_SLEEP);
 		if (IS_ERR(ov16a1q->pins_sleep))
-			dev_err(dev, "could not get sleep pinstate\n");
+			dev_dbg(dev, "could not get sleep pinstate\n");
 	}
 
 	mutex_init(&ov16a1q->mutex);

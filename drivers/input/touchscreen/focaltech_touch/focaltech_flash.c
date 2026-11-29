@@ -1384,7 +1384,7 @@ void fts_fwupg_auto_upgrade(struct fts_ts_data *ts_data)
 	if (ret < 0)
 		FTS_ERROR("**********tp fw(app/param) upgrade failed**********\n");
 	else
-		FTS_ERROR("**********tp fw(app/param) upgrade success*********\n");
+		FTS_INFO("**********tp fw(app/param) upgrade success*********\n");
 
 	FTS_INFO("********************FTS exit upgrade********************");
 }
