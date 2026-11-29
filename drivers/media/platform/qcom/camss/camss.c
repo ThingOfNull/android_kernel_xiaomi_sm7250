@@ -5018,9 +5018,12 @@ static int camss_init_subdevices(struct camss *camss)
 	int ret;
 
 	for (i = 0; i < camss->res->csiphy_num; i++) {
+		unsigned int id = (res->version == CAMSS_7250) ? i :
+				  res->csiphy_res[i].csiphy.id;
+
 		ret = msm_csiphy_subdev_init(camss, &camss->csiphy[i],
 					     &res->csiphy_res[i],
-					     res->csiphy_res[i].csiphy.id);
+					     id);
 		if (ret < 0) {
 			dev_err(camss->dev,
 				"Failed to init csiphy%d sub-device: %d\n",
