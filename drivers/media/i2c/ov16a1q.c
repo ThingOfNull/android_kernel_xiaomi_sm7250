@@ -72,7 +72,7 @@
 #define OV16A1Q_REG_DAGAIN_M_B		0x350B
 #define OV16A1Q_REG_DAGAIN_L_B		0x350C
 #define OV16A1Q_GAIN_MIN		0x80
-#define OV16A1Q_GAIN_MAX		0x3df61
+#define OV16A1Q_GAIN_MAX		7936 /* 62x (15.5x analog * 4x digital) */
 #define OV16A1Q_GAIN_STEP		1
 #define OV16A1Q_GAIN_DEFAULT		0x80
 
@@ -1895,22 +1895,39 @@ static int ov16a1q_set_ctrl(struct v4l2_ctrl *ctrl)
 
 	switch (ctrl->id) {
 	case V4L2_CID_EXPOSURE:
-		/* 4 least significant bits of expsoure are fractional part */
+		ret |= ov16a1q_write_reg(ov16a1q->client,
+					 OV16A1Q_GROUP_UPDATE_ADDRESS,
+					 OV16A1Q_REG_VALUE_08BIT,
+					 OV16A1Q_GROUP_UPDATE_START_DATA);
 		ret |= ov16a1q_write_reg(ov16a1q->client,
 					OV16A1Q_REG_EXPOSURE_H,
 					OV16A1Q_REG_VALUE_24BIT,
 					ctrl->val & 0x7fffff);
+		ret |= ov16a1q_write_reg(ov16a1q->client,
+					 OV16A1Q_GROUP_UPDATE_ADDRESS,
+					 OV16A1Q_REG_VALUE_08BIT,
+					 OV16A1Q_GROUP_UPDATE_END_DATA);
+		ret |= ov16a1q_write_reg(ov16a1q->client,
+					 OV16A1Q_GROUP_UPDATE_ADDRESS,
+					 OV16A1Q_REG_VALUE_08BIT,
+					 OV16A1Q_GROUP_UPDATE_LAUNCH);
 		dev_dbg(&client->dev, "set exposure 0x%x\n",
 			ctrl->val);
 		break;
 	case V4L2_CID_ANALOGUE_GAIN:
-		if (ctrl->val > 1984) {// >15.5x
-			dgain = ctrl->val * 10 / 155;
+		if (ctrl->val > 1984) { /* > 15.5x: 15.5x analog + digital */
+			dgain = (u32)ctrl->val * 1024 / 1984;
+			if (dgain > 0x3fff)
+				dgain = 0x3fff;
 			again = 1984;
 		} else {
 			dgain = 1024;
 			again = ctrl->val;
 		}
+		ret |= ov16a1q_write_reg(ov16a1q->client,
+					 OV16A1Q_GROUP_UPDATE_ADDRESS,
+					 OV16A1Q_REG_VALUE_08BIT,
+					 OV16A1Q_GROUP_UPDATE_START_DATA);
 		ret |= ov16a1q_write_reg(ov16a1q->client,
 					 OV16A1Q_REG_AGAIN_H,
 					 OV16A1Q_REG_VALUE_16BIT,
@@ -1919,6 +1936,14 @@ static int ov16a1q_set_ctrl(struct v4l2_ctrl *ctrl)
 					 OV16A1Q_REG_DAGAIN_H_B,
 					 OV16A1Q_REG_VALUE_24BIT,
 					 (dgain << 6) & 0xfffc0);
+		ret |= ov16a1q_write_reg(ov16a1q->client,
+					 OV16A1Q_GROUP_UPDATE_ADDRESS,
+					 OV16A1Q_REG_VALUE_08BIT,
+					 OV16A1Q_GROUP_UPDATE_END_DATA);
+		ret |= ov16a1q_write_reg(ov16a1q->client,
+					 OV16A1Q_GROUP_UPDATE_ADDRESS,
+					 OV16A1Q_REG_VALUE_08BIT,
+					 OV16A1Q_GROUP_UPDATE_LAUNCH);
 
 		dev_dbg(&client->dev, "set gain 0x%x set analog gain 0x%x digital gain 0x%x\n",
 			ctrl->val, again, dgain);
