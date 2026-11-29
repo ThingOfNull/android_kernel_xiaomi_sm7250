@@ -495,7 +495,7 @@ static void aw8624_ram_work_routine(struct work_struct *work)
 static int aw8624_ram_init(struct aw8624 *aw8624)
 {
 #ifdef AWINIC_RAM_UPDATE_DELAY
-	int ram_timer_val = 5000;
+	int ram_timer_val = 1000;
 	INIT_DELAYED_WORK(&aw8624->ram_work, aw8624_ram_work_routine);
 	//schedule_delayed_work(&aw8624->ram_work,
 			      //msecs_to_jiffies(ram_timer_val));
@@ -1146,12 +1146,10 @@ static int16_t aw8624_haptic_effect_strength(struct aw8624 *aw8624)
 #else
 	if (aw8624->play.vmax_mv >= 0x7FFF)
 		aw8624->level = 0x80; /*128*/
-	else if (aw8624->play.vmax_mv <= 0x3FFF)
-		aw8624->level = 0x1E; /*30*/
-    else
-		aw8624->level = (aw8624->play.vmax_mv - 16383) / 128;
-	if (aw8624->level < 0x1E)
-		aw8624->level = 0x1E; /*30*/
+	else
+		aw8624->level = clamp_t(u32,
+					((u32)aw8624->play.vmax_mv * 0x80U) / 0x7FFFU,
+					0x1EU, 0x80U);
 #endif
 
 	pr_info("%s: aw8624->level =0x%x\n", __func__, aw8624->level);
@@ -2799,6 +2797,11 @@ static int aw8624_haptics_upload_effect(struct input_dev *dev,
 		aw8624->duration = effect->replay.length;
 		aw8624->activate_mode = AW8624_HAPTIC_ACTIVATE_RAM_LOOP_MODE;
 		aw8624->effect_id = aw8624->info.effect_id_boundary;
+		if (effect->u.constant.level > 0) {
+			play->vmax_mv = effect->u.constant.level;
+			aw8624_haptic_effect_strength(aw8624);
+			aw8624->gain = aw8624->level;
+		}
 		pr_debug("%s  line=%d\n", __func__, __LINE__);
 
 	} else if (aw8624->effect_type == FF_PERIODIC) {
@@ -2930,13 +2933,11 @@ static void set_gain(struct work_struct *work)
 
 	if (aw8624->new_gain >= 0x7FFF)
 		aw8624->level = 0x80; /*128*/
-	else if (aw8624->new_gain <= 0x3FFF)
-		aw8624->level = 0x1E; /*30*/
 	else
-		aw8624->level = (aw8624->new_gain - 16383) / 128;
-
-	if (aw8624->level < 0x1E)
-		aw8624->level = 0x1E; /*30*/
+		aw8624->level = clamp_t(u32,
+					((u32)aw8624->new_gain * 0x80U) / 0x7FFFU,
+					0x1EU, 0x80U);
+	aw8624->gain = aw8624->level;
 	pr_info("%s set_gain queue work, new_gain = %x level = %x \n", __func__,
 		aw8624->new_gain, aw8624->level);
 	aw8624_haptic_set_gain(aw8624, aw8624->level);

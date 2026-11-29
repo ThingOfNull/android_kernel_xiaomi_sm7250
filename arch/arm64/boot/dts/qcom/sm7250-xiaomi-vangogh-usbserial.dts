@@ -26,7 +26,7 @@
 
 	chosen {
 		stdout-path = "serial0:115200n8";
-		bootargs = "earlycon=qcom_geni,0x888000 console=ttyMSM0,115200n8 panic=10 oops=panic";
+		bootargs = "ramoops_memreserve=0x100000 panic=5 console=ttyMSM0,115200n8 console=ttyGS0,115200n8 androidboot.console=ttyMSM0 androidboot.fstab_suffix=qcom androidboot.hardware=qcom androidboot.init_fatal_reboot_target=recovery androidboot.memcg=1 androidboot.usbcontroller=a600000.dwc3 androidboot.selinux=permissive androidboot.verifiedbootstate=orange androidboot.vbmeta.device_state=unlocked androidboot.bootdevice=1d84000.ufshc cgroup.memory=nokmem,nosocket kpti=off lpm_levels.sleep_disabled=1 msm_rtb.filter=0x237 service_locator.enable=1 loop.max_part=7 vangogh.nowbconn=1 vangogh.safereset=1 vangogh.nobarkpanic=1 msm.a620_ifpc=0 log_buf_len=4M vg.nogserial=1 cma=384M msm.enable_preemption=0 vangogh.dump=15000,60000 vangogh.runs=1440 vangogh.asidoff=1 vangogh.gpuasid=1 firmware_class.path=/vendor/firmware_mnt/image";
 	};
 
 	reserved-memory {
@@ -1294,6 +1294,26 @@
 				flash-max-timeout-us = <1280000>;
 			};
 		};
+
+		/*
+		 * White notification LED on PM8150L TRILED channel 3
+		 * (stock 4.19 DTBO qcom,leds@d000/blue: led-sources=<2>,
+		 * pwms=<lpg 2>, label="white").
+		 */
+		pm8150l_lpg: pwm {
+			compatible = "qcom,pm8150l-lpg";
+			#address-cells = <1>;
+			#size-cells = <0>;
+			#pwm-cells = <2>;
+
+			led@3 {
+				reg = <3>;
+				color = <LED_COLOR_ID_WHITE>;
+				function = LED_FUNCTION_STATUS;
+				label = "white";
+				linux,default-trigger = "timer";
+			};
+		};
 	};
 };
 
@@ -1708,15 +1728,8 @@
 	 */
 	ov48b2q: camera@36 {
 		compatible = "ovti,ov48b2q";
-		/* OV48B default 7-bit SCCB address.  The wide module has never
-		 * ACKed on the bus, so this is the datasheet default rather
-		 * than a value read back from hardware. */
 		reg = <0x36>;
-		/* Disabled by default per ADR-053 / DIAG4: ov48b2q NACKs on
-		 * cci0_i2c1 (while EEPROM 0x51 ACKs on the same bus); keeping
-		 * it enabled blocks camss v4l2_async_nf completion for all
-		 * other 4 working cameras. */
-		status = "disabled";
+		status = "okay";
 
 		clocks = <&camcc CAMCC_MCLK0_CLK>;
 		clock-names = "xvclk";
@@ -1746,10 +1759,10 @@
 
 		port {
 			ov48b2q_ep: endpoint {
-				/* 685 MHz link: vendor mode mipi_pixel_rate
-				 * 548 Mpix/s over four RAW10 lanes
-				 * (548e6 * 10 / 4 / 2). */
-				link-frequencies = /bits/ 64 <685000000>;
+				/* 660 MHz link: stock MIUI mode[1] outputPixelClock
+				 * 528 Mpix/s over four RAW10 lanes
+				 * (528e6 * 10 / 4 / 2). */
+				link-frequencies = /bits/ 64 <660000000>;
 				data-lanes = <1 2 3 4>;
 				remote-endpoint = <&camss_csiphy3_ep>;
 			};

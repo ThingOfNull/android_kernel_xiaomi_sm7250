@@ -46,15 +46,11 @@
 
 /* Link frequency of the 4000x3000@30 binning mode.
  *
- * The OPPO OSS ov48b imgsensor driver declares mipi_pixel_rate = 548 Mpix/s
- * for this mode (pclk 115.2 MHz, HTS 1200, VTS 3200) together with reg
- * 0x4837 = 0x0b and the comment "global timing for 1.392 Gsps".  548 Mpix/s
- * over four RAW10 lanes implies 548e6 * 10 / 4 = 1370 Mbps per lane, i.e.
- * a 685 MHz DDR link clock, which is what this driver advertises.  The
- * vendor .bin mode table written by this driver has 0x4837 = 0x0c
- * [inferred: same rate class as the 1.392 Gsps setting].
+ * Verified from stock MIUI 13 com.qti.sensormodule.vangogh_sunny_wide_ov48b2q_i.bin
+ * (mode[1] 4000x3000@30fps: HTS=1200, VTS=3200, outputPixelClock=528 MHz,
+ * 4 lanes RAW10 -> 528e6 * 10 / 4 / 2 = 660 MHz DDR link clock).
  */
-#define OV48B2Q_LINK_FREQ_685MHZ	685000000ULL
+#define OV48B2Q_LINK_FREQ_660MHZ	660000000ULL
 #define OV48B2Q_SCLK			115200000LL
 #define OV48B2Q_MCLK			19200000
 #define OV48B2Q_DATA_LANES		4
@@ -102,10 +98,16 @@ MODULE_PARM_DESC(reset_release_level, "Logical level that releases reset");
 #define OV48B2Q_REG_HTS			0x380c
 
 /* Exposure controls from sensor */
-#define OV48B2Q_REG_EXPOSURE		0x3501
+#define OV48B2Q_REG_EXPOSURE		0x3500
 #define	OV48B2Q_EXPOSURE_MIN		8
 #define OV48B2Q_EXPOSURE_MAX_MARGIN	28
-#define	OV48B2Q_EXPOSURE_STEP		1
+#define	OV48B2Q_EXPOSURE_STEP		2
+
+/* Group hold register (atomic exposure/gain/VTS latch) */
+#define OV48B2Q_REG_GROUP_HOLD		0x3208
+#define OV48B2Q_GROUP_HOLD_START	0x00
+#define OV48B2Q_GROUP_HOLD_END		0x10
+#define OV48B2Q_GROUP_HOLD_LAUNCH	0xa0
 
 /* Analog gain controls from sensor.
  * 128 = 1x: the control value is written as (val << 1) to the 16-bit
@@ -141,7 +143,7 @@ MODULE_PARM_DESC(reset_release_level, "Logical level that releases reset");
 #define to_ov48b2q(_sd)			container_of(_sd, struct ov48b2q, sd)
 
 enum {
-	OV48B2Q_LINK_FREQ_685MHZ_INDEX,
+	OV48B2Q_LINK_FREQ_660MHZ_INDEX,
 };
 
 struct ov48b2q_reg {
@@ -822,14 +824,14 @@ static const struct ov48b2q_reg ov48b2q_global_setting[] = {
 };
 
 static const struct ov48b2q_reg mode_4000x3000_regs[] = {
-	/* vendor 19.2MHz 4000x3000@30fps table, 101 regs */
-	{0x0305, 0x13}, {0x0344, 0x01}, {0x0345, 0x04}, {0x0350, 0x01},
+	/* vendor 19.2MHz 4000x3000@30fps table, PDAF VC1 disabled (matched to M2/M3 non-PDAF regs) */
+	{0x0305, 0x13}, {0x0344, 0x01}, {0x0345, 0x04}, {0x0350, 0x00},
 	{0x3500, 0x00}, {0x3501, 0x0b}, {0x3502, 0x68}, {0x3608, 0x35},
-	{0x3622, 0x11}, {0x3624, 0x18}, {0x3639, 0xc0}, {0x363b, 0x0b},
-	{0x363e, 0x47}, {0x363d, 0x25}, {0x3680, 0x00}, {0x3684, 0x07},
-	{0x3689, 0x27}, {0x368e, 0x0f}, {0x3703, 0x35}, {0x3706, 0x2a},
+	{0x3622, 0x10}, {0x3624, 0x18}, {0x3639, 0xc0}, {0x363b, 0x0b},
+	{0x363e, 0x47}, {0x363d, 0x25}, {0x3680, 0x00}, {0x3684, 0x02},
+	{0x3689, 0x07}, {0x368e, 0x00}, {0x3703, 0x35}, {0x3706, 0x2a},
 	{0x3709, 0x7a}, {0x370b, 0x62}, {0x3712, 0x50}, {0x3714, 0x63},
-	{0x3729, 0x01}, {0x372b, 0x8a}, {0x373b, 0x20}, {0x373d, 0x26},
+	{0x3729, 0x00}, {0x372b, 0x8a}, {0x373b, 0x20}, {0x373d, 0x26},
 	{0x375d, 0x02}, {0x375e, 0x02}, {0x37b2, 0x30}, {0x37b5, 0x36},
 	{0x37b7, 0x00}, {0x37b8, 0x00}, {0x37ba, 0x00}, {0x37bc, 0x00},
 	{0x3800, 0x00}, {0x3801, 0x00}, {0x3802, 0x00}, {0x3803, 0x00},
@@ -838,17 +840,17 @@ static const struct ov48b2q_reg mode_4000x3000_regs[] = {
 	{0x380c, 0x04}, {0x380d, 0xb0}, {0x380e, 0x0c}, {0x380f, 0x80},
 	{0x3811, 0x09}, {0x3813, 0x08}, {0x3814, 0x11}, {0x3815, 0x11},
 	{0x381a, 0x18}, {0x381b, 0xf0}, {0x381c, 0x01}, {0x381d, 0x2c},
-	{0x3820, 0x02}, {0x3821, 0x06}, {0x3822, 0x10}, {0x3824, 0x01},
+	{0x3820, 0x02}, {0x3821, 0x14}, {0x3822, 0x00}, {0x3824, 0x01},
 	{0x3825, 0x2c}, {0x3826, 0x18}, {0x3827, 0xf0}, {0x3837, 0x18},
-	{0x383d, 0x08}, {0x3840, 0x00}, {0x3856, 0x20}, {0x3857, 0x04},
-	{0x3858, 0x40}, {0x3859, 0x08}, {0x4002, 0x13}, {0x4010, 0xe8},
+	{0x383d, 0x08}, {0x3840, 0x00}, {0x3856, 0x20}, {0x3857, 0x00},
+	{0x3858, 0x40}, {0x3859, 0x00}, {0x4002, 0xd3}, {0x4010, 0xe8},
 	{0x4016, 0x0f}, {0x4018, 0x07}, {0x4510, 0x00}, {0x4600, 0x00},
-	{0x4601, 0xc8}, {0x4641, 0x1f}, {0x4643, 0x0c}, {0x480e, 0x04},
-	{0x4837, 0x0c}, {0x484b, 0x27}, {0x5000, 0x8d}, {0x5001, 0x23},
+	{0x4601, 0xc8}, {0x4641, 0x1f}, {0x4643, 0x08}, {0x480e, 0x00},
+	{0x4837, 0x0c}, {0x484b, 0x07}, {0x5000, 0x89}, {0x5001, 0x03},
 	{0x5002, 0x9e}, {0x5185, 0x0b}, {0x5187, 0x00}, {0x5188, 0x08},
 	{0x5198, 0x08}, {0x533d, 0x00}, {0x5c00, 0x41}, {0x5c6d, 0x02},
 	{0x5c7a, 0x42}, {0x5c7b, 0x24}, {0x5d0e, 0x02}, {0x5d0f, 0x06},
-	{0x5d10, 0x02},
+	{0x5d10, 0x02}, {0x3046, 0x01},
 };
 
 static const char * const ov48b2q_test_pattern_menu[] = {
@@ -857,11 +859,11 @@ static const char * const ov48b2q_test_pattern_menu[] = {
 };
 
 static const s64 link_freq_menu_items[] = {
-	OV48B2Q_LINK_FREQ_685MHZ,
+	OV48B2Q_LINK_FREQ_660MHZ,
 };
 
 static const struct ov48b2q_link_freq_config link_freq_configs[] = {
-	[OV48B2Q_LINK_FREQ_685MHZ_INDEX] = {
+	[OV48B2Q_LINK_FREQ_660MHZ_INDEX] = {
 		.reg_list = {
 			.num_of_regs = ARRAY_SIZE(ov48b2q_global_setting),
 			.regs = ov48b2q_global_setting,
@@ -880,7 +882,7 @@ static const struct ov48b2q_mode supported_modes[] = {
 			.num_of_regs = ARRAY_SIZE(mode_4000x3000_regs),
 			.regs = mode_4000x3000_regs,
 		},
-		.link_freq_index = OV48B2Q_LINK_FREQ_685MHZ_INDEX,
+		.link_freq_index = OV48B2Q_LINK_FREQ_660MHZ_INDEX,
 	},
 };
 
@@ -1018,9 +1020,9 @@ static int ov48b2q_test_pattern(struct ov48b2q *ov48b2q, u32 pattern)
 		u8 on;
 		u8 off;
 	} seq[] = {
-		/* off values = the global table's ISP block defaults */
-		{ OV48B2Q_REG_ISP_CTRL_0, 0x81, 0x8d },
-		{ OV48B2Q_REG_ISP_CTRL_1, 0x00, 0x23 },
+		/* off values = mode_4000x3000_regs ISP defaults (PDAF VC1 disabled) */
+		{ OV48B2Q_REG_ISP_CTRL_0, 0x81, 0x89 },
+		{ OV48B2Q_REG_ISP_CTRL_1, 0x00, 0x03 },
 		{ OV48B2Q_REG_ISP_CTRL_2, 0x92, 0x9e },
 		{ OV48B2Q_REG_TEST_PATTERN, 0x01, 0x00 },
 	};
@@ -1076,7 +1078,8 @@ static int ov48b2q_set_ctrl(struct v4l2_ctrl *ctrl)
 
 	case V4L2_CID_EXPOSURE:
 		ret = ov48b2q_write_reg(ov48b2q, OV48B2Q_REG_EXPOSURE,
-					OV48B2Q_REG_VALUE_16BIT, ctrl->val);
+					OV48B2Q_REG_VALUE_24BIT,
+					(ctrl->val & ~1) & 0x7fffff);
 		break;
 
 	case V4L2_CID_VBLANK:
@@ -1131,16 +1134,16 @@ static int ov48b2q_init_controls(struct ov48b2q *ov48b2q)
 	ov48b2q->pixel_rate = v4l2_ctrl_new_std(ctrl_hdlr, &ov48b2q_ctrl_ops,
 						V4L2_CID_PIXEL_RATE, 0,
 						to_pixel_rate
-						(OV48B2Q_LINK_FREQ_685MHZ_INDEX),
+						(OV48B2Q_LINK_FREQ_660MHZ_INDEX),
 						1,
 						to_pixel_rate
-						(OV48B2Q_LINK_FREQ_685MHZ_INDEX));
+						(OV48B2Q_LINK_FREQ_660MHZ_INDEX));
 
 	ov48b2q->vblank = v4l2_ctrl_new_std(ctrl_hdlr, &ov48b2q_ctrl_ops,
 					    V4L2_CID_VBLANK,
-					    ov48b2q->cur_mode->vts_min,
-					    OV48B2Q_VTS_MAX, 1,
-					    ov48b2q->cur_mode->vts_def);
+					    cur_mode->vts_min - cur_mode->height,
+					    OV48B2Q_VTS_MAX - cur_mode->height, 1,
+					    cur_mode->vts_def - cur_mode->height);
 
 	h_blank = to_pixels_per_line(ov48b2q->cur_mode->hts,
 				     ov48b2q->cur_mode->link_freq_index) -
@@ -1185,7 +1188,7 @@ static void ov48b2q_update_pad_format(const struct ov48b2q_mode *mode,
 {
 	fmt->width = mode->width;
 	fmt->height = mode->height;
-	fmt->code = MEDIA_BUS_FMT_SGRBG10_1X10;
+	fmt->code = MEDIA_BUS_FMT_SBGGR10_1X10;
 	fmt->field = V4L2_FIELD_NONE;
 }
 
@@ -1408,6 +1411,7 @@ static int ov48b2q_power_on(struct device *dev)
 	usleep_range(1000, 1100);
 
 	if (ov48b2q->imgclk) {
+		clk_set_rate(ov48b2q->imgclk, OV48B2Q_MCLK);
 		ret = clk_prepare_enable(ov48b2q->imgclk);
 		if (ret < 0) {
 			dev_err(dev, "failed to enable imgclk: %d", ret);
@@ -1642,7 +1646,7 @@ static int ov48b2q_enum_mbus_code(struct v4l2_subdev *sd,
 	if (code->index > 0)
 		return -EINVAL;
 
-	code->code = MEDIA_BUS_FMT_SGRBG10_1X10;
+	code->code = MEDIA_BUS_FMT_SBGGR10_1X10;
 
 	return 0;
 }
@@ -1654,7 +1658,7 @@ static int ov48b2q_enum_frame_size(struct v4l2_subdev *sd,
 	if (fse->index >= ARRAY_SIZE(supported_modes))
 		return -EINVAL;
 
-	if (fse->code != MEDIA_BUS_FMT_SGRBG10_1X10)
+	if (fse->code != MEDIA_BUS_FMT_SBGGR10_1X10)
 		return -EINVAL;
 
 	fse->min_width = supported_modes[fse->index].width;
