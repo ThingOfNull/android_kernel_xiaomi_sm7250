@@ -1567,6 +1567,7 @@
 		};
 
 		port@4 {
+			reg = <4>;
 			/* Rear macro GC02M1: 1-lane D-PHY on CSIPHY2 combo half
 			 * (vendor bin laneCount=1, laneAssign=0x2, isComboMode=1:
 			 * physical lane 2 + combo clock on lane 3). */
