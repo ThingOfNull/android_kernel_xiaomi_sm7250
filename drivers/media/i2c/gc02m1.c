@@ -36,7 +36,8 @@
 #include "cam-diag.h"
 
 #define GC02M1_MIPI_LINK_FREQ		328000000
-#define GC02M1_PIXEL_RATE		(GC02M1_MIPI_LINK_FREQ * 2LL * 1LL / 10)
+/* Real sensor pixel rate for hts=2192, vts=1271 at 30.15 fps (verified on hw). */
+#define GC02M1_PIXEL_RATE		84000000LL
 #define GC02M1_XVCLK_FREQ		19200000
 
 /* 0x02e0, not the Rockchip gc02m0 reference value 0x02e1: the Xiaomi

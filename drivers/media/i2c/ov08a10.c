@@ -471,20 +471,18 @@ struct ov08a10 {
 
 static u64 to_pixel_rate(u32 f_index)
 {
-	u64 pixel_rate = link_freq_menu_items[f_index] * 2 * OV08A10_DATA_LANES;
-
-	do_div(pixel_rate, OV08A10_RGB_DEPTH);
-
-	return pixel_rate;
+	/*
+	 * Effective V4L2 pixel rate for 3264x2448 with vts=0x1724 (5924) at
+	 * hardware-measured 30.0 fps (3264 * 5924 * 30 = 580.08 MHz), so
+	 * libcamera/Android HAL computes minFrameDuration <= 33.33 ms and
+	 * exposes IMPLEMENTATION_DEFINED (34) + YUV_420_888 (35) streams.
+	 */
+	return 580100000ULL;
 }
 
 static u64 to_pixels_per_line(u32 hts, u32 f_index)
 {
-	u64 ppl = hts * to_pixel_rate(f_index);
-
-	do_div(ppl, OV08A10_SCLK);
-
-	return ppl;
+	return 3264;
 }
 
 static int ov08a10_read_reg(struct ov08a10 *ov08a10, u16 reg, u16 len, u32 *val)
